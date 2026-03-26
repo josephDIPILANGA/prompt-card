@@ -1,0 +1,3 @@
+ALTER TABLE "Champion"
+ADD COLUMN "appearanceUpdatesUsed" INTEGER NOT NULL DEFAULT 0;
+

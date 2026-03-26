@@ -1,0 +1,9 @@
+-- Add progression fields for champions
+ALTER TABLE "Champion"
+ADD COLUMN "xp" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "totalXp" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "xpToNextLevel" INTEGER NOT NULL DEFAULT 100,
+ADD COLUMN "kills" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "appearanceUnlocked" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "appearancePromptUnlockedAt" TIMESTAMP(3);
+
