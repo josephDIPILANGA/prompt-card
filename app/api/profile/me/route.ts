@@ -52,7 +52,7 @@ export async function GET() {
           userId,
           source: AssetSource.MATCH_WIN,
           delta: { gt: 0 },
-          type: AssetType.DIAMOND,
+          type: AssetType.GOLD,
         },
       }),
     ]);

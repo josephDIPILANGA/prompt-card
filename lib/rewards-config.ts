@@ -4,11 +4,11 @@ export type ChampionCraftType = "CUTIE" | "GUERRIER" | "MONSTRE" | "DRAGON" | "G
 export type CraftCost = Partial<Record<RewardAssetType, number>>;
 
 export const CHAMPION_CRAFT_COSTS: Record<ChampionCraftType, CraftCost> = {
-  CUTIE: { GOLD: 20 },
-  GUERRIER: { GOLD: 60, ESSENCE: 1 },
-  MONSTRE: { GOLD: 140, ESSENCE: 2, DIAMOND: 1 },
-  DRAGON: { GOLD: 320, ESSENCE: 4, DIAMOND: 3 },
-  GOD: { GOLD: 700, ESSENCE: 8, DIAMOND: 6 },
+  CUTIE: { GOLD: 80 },
+  GUERRIER: { GOLD: 180 },
+  MONSTRE: { GOLD: 420 },
+  DRAGON: { GOLD: 900 },
+  GOD: { GOLD: 1800 },
 };
 
 export const REWARD_ASSET_LABELS: Record<RewardAssetType, string> = {

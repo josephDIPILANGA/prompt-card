@@ -19,6 +19,11 @@ type Champion = {
   name: string;
   category: string;
   level: number;
+  appearanceTier?: number;
+  resolvedUpgradeTier?: number;
+  pendingUpgradeTier?: number | null;
+  pendingUpgradeLevel?: number | null;
+  isPlayable?: boolean;
   appearanceUpdatesUsed?: number;
   xp: number;
   xpToNextLevel: number;
@@ -148,6 +153,10 @@ function getRecoveryCountdown(champion: Champion, nowMs: number): string {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
+function isChampionUpgradeLocked(champion: Champion): boolean {
+  return champion.isPlayable === false || Boolean(champion.pendingUpgradeTier);
+}
+
 export default function ChampionsPage() {
   const router = useRouter();
   const { data: session, status, update } = useSession();
@@ -226,6 +235,7 @@ export default function ChampionsPage() {
               hydratedSlots[slotIndex] =
                 electedChampion &&
                 isChampionReady(electedChampion, Date.now()) &&
+                !isChampionUpgradeLocked(electedChampion) &&
                 electedChampion.archetype.type === SLOT_LABELS[slotIndex]
                   ? entry.champion.id
                   : null;
@@ -295,7 +305,7 @@ export default function ChampionsPage() {
       selectedSlots.filter((id): id is string => {
         if (!id) return false;
         const champion = championById.get(id);
-        return Boolean(champion && isChampionReady(champion, nowMs));
+        return Boolean(champion && isChampionReady(champion, nowMs) && !isChampionUpgradeLocked(champion));
       }),
     [selectedSlots, championById, nowMs]
   );
@@ -311,7 +321,7 @@ export default function ChampionsPage() {
         const champion = championById.get(championId);
         if (!champion) return null;
         const slotType = SLOT_LABELS[slotIndex];
-        return isChampionReady(champion, nowMs) && champion.archetype.type === slotType ? championId : null;
+        return isChampionReady(champion, nowMs) && !isChampionUpgradeLocked(champion) && champion.archetype.type === slotType ? championId : null;
       });
       const changed = next.some((value, index) => value !== prev[index]);
       return changed ? next : prev;
@@ -330,6 +340,10 @@ export default function ChampionsPage() {
   function handleChampionCardClick(champion: Champion) {
     if (!isOwner) return;
     if (!isChampionReady(champion, nowMs)) return;
+    if (isChampionUpgradeLocked(champion)) {
+      setSaveInfo("Upgrade Required");
+      return;
+    }
 
     if (!showElectedPanel) {
       setShowElectedPanel(true);
@@ -359,7 +373,7 @@ export default function ChampionsPage() {
 
   function canChampionDropInSlot(championId: string, slotIndex: number): boolean {
     const champion = championById.get(championId);
-    if (!champion || !isChampionReady(champion, nowMs)) return false;
+    if (!champion || !isChampionReady(champion, nowMs) || isChampionUpgradeLocked(champion)) return false;
     return champion.archetype.type === SLOT_LABELS[slotIndex];
   }
 
@@ -369,8 +383,11 @@ export default function ChampionsPage() {
       return;
     }
     const champion = championById.get(championId);
-    if (!champion || !isChampionReady(champion, nowMs)) {
+    if (!champion || !isChampionReady(champion, nowMs) || isChampionUpgradeLocked(champion)) {
       event.preventDefault();
+      if (champion && isChampionUpgradeLocked(champion)) {
+        setSaveInfo("Upgrade Required");
+      }
       return;
     }
     if (!showElectedPanel) {
@@ -866,6 +883,7 @@ export default function ChampionsPage() {
             const isSelected = selectedSlots.includes(champion.id);
             const selectedIndex = selectedSlots.findIndex((id) => id === champion.id);
             const isRecovering = !isChampionReady(champion, nowMs);
+            const isUpgradeLocked = isChampionUpgradeLocked(champion);
             const liveRecoveryPercent = getLiveRecoveryPercent(champion, nowMs);
             const recoveryCountdown = getRecoveryCountdown(champion, nowMs);
             const availableUpgrades = Math.max(0, champion.level - (champion.appearanceUpdatesUsed ?? 0));
@@ -873,7 +891,7 @@ export default function ChampionsPage() {
             return (
               <article
                 key={champion.id}
-                draggable={!isRecovering && isOwner}
+                draggable={!isRecovering && !isUpgradeLocked && isOwner}
                 onDragStart={(event) => handleCardDragStart(event, champion.id)}
                 onDragEnd={handleCardDragEnd}
                 onMouseEnter={() => {
@@ -885,7 +903,7 @@ export default function ChampionsPage() {
                   "group relative overflow-hidden rounded-sm border bg-black/40 backdrop-blur-sm transition-all duration-300",
                   "border-white/10 hover:border-[#5AA3CB] hover:shadow-[0_0_20px_rgba(90,163,203,0.3)] hover:-translate-y-1",
                   isSelected && "border-emerald-400 shadow-[0_0_18px_rgba(52,211,153,0.45)]",
-                  isRecovering
+                  isRecovering || isUpgradeLocked
                     ? "cursor-not-allowed opacity-70 border-amber-400/40"
                     : isOwner
                       ? "cursor-grab active:cursor-grabbing"
@@ -901,16 +919,21 @@ export default function ChampionsPage() {
                 />
                 <div className="absolute inset-0 w-full h-full">
                   <Image
-                    src={(isRecovering ? champion.imageDefenseUrl : champion.imageIdleUrl) || "/vercel.svg"}
-                    alt={champion.name}
-                    fill
-                    className="object-cover transition-transform duration-700 group-hover:scale-110"
-                  />
-                </div>
+                  src={((isRecovering || isUpgradeLocked) ? champion.imageDefenseUrl : champion.imageIdleUrl) || "/vercel.svg"}
+                  alt={champion.name}
+                  fill
+                  className="object-cover transition-transform duration-700 group-hover:scale-110"
+                />
+              </div>
 
-                <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent opacity-80" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent opacity-80" />
+                {isUpgradeLocked && (
+                    <span className="absolute top-3 left-1/2 z-20 -translate-x-1/2 px-2 py-1 rounded border border-rose-300/60 bg-rose-500/20 text-rose-100 text-[10px] font-mono uppercase tracking-[0.08em]">
+                      Upgrade Required
+                    </span>
+                )}
                 {isRecovering && (
-                    <span className="px-2 py-1 rounded border border-amber-300/60 bg-amber-500/20 text-amber-100 text-[10px] font-mono uppercase tracking-[0.08em]">
+                    <span className="absolute top-14 left-1/2 z-20 -translate-x-1/2 px-2 py-1 rounded border border-amber-300/60 bg-amber-500/20 text-amber-100 text-[10px] font-mono uppercase tracking-[0.08em]">
                       En regeneration
                     </span>
                 )}
@@ -936,21 +959,25 @@ export default function ChampionsPage() {
                       event.stopPropagation();
                       router.push(`/update-champion?championId=${champion.id}`);
                     }}
-                    disabled={isRecovering || availableUpgrades <= 0}
+                    disabled={isRecovering || (!isUpgradeLocked && availableUpgrades <= 0)}
                     className={cn(
                       "absolute top-11 right-3 z-20 rounded border px-2 py-1 text-[9px] font-mono uppercase tracking-[0.08em] transition-colors",
-                      "border-cyan-300/60 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30",
-                      (isRecovering || availableUpgrades <= 0) && "cursor-not-allowed opacity-45 hover:bg-cyan-500/15"
+                      isUpgradeLocked
+                        ? "border-rose-300/70 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
+                        : "border-cyan-300/60 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30",
+                      (isRecovering || (!isUpgradeLocked && availableUpgrades <= 0)) && "cursor-not-allowed opacity-45 hover:bg-cyan-500/15"
                     )}
                     title={
-                      isRecovering
+                      isUpgradeLocked
+                        ? "Upgrade Required"
+                        : isRecovering
                         ? "Champion en régénération."
                         : availableUpgrades <= 0
                           ? "Niveau insuffisant pour upgrade."
                           : "Mettre à jour l'apparence du champion."
                     }
                   >
-                    Upgrade x{availableUpgrades}
+                    {isUpgradeLocked ? "Upgrade" : `Upgrade x${availableUpgrades}`}
                   </button>
                 )}
 
@@ -960,7 +987,7 @@ export default function ChampionsPage() {
                   </div>
                 )}
 
-                {isOwner && !isRecovering && (hoveredChampionId === champion.id || grabbingChampionId === champion.id) && (
+                {isOwner && !isRecovering && !isUpgradeLocked && (hoveredChampionId === champion.id || grabbingChampionId === champion.id) && (
                   <motion.div
                     initial={{ opacity: 0, y: -8, scale: 0.9 }}
                     animate={{
@@ -1100,18 +1127,10 @@ export default function ChampionsPage() {
 
                   <div className="rounded-xl border border-white/10 bg-black/30 p-3">
                     <div className="text-[10px] uppercase font-mono tracking-[0.2em] text-cyan-200/80 mb-2">Assets</div>
-                    <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+                    <div className="grid grid-cols-1 gap-2 text-xs font-mono">
                       <div className="rounded border border-amber-400/30 bg-amber-500/10 p-2 text-center">
                         GOLD
                         <div className="text-base font-black">{profileData?.wallet.GOLD ?? 0}</div>
-                      </div>
-                      <div className="rounded border border-slate-300/30 bg-slate-500/10 p-2 text-center">
-                        ESSENCE
-                        <div className="text-base font-black">{profileData?.wallet.ESSENCE ?? 0}</div>
-                      </div>
-                      <div className="rounded border border-sky-300/30 bg-sky-500/10 p-2 text-center">
-                        DIAMOND
-                        <div className="text-base font-black">{profileData?.wallet.DIAMOND ?? 0}</div>
                       </div>
                     </div>
                     <div className="mt-3 flex items-center justify-between rounded border border-cyan-300/30 bg-cyan-500/10 px-3 py-2">

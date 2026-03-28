@@ -78,8 +78,6 @@ export async function POST(request: NextRequest) {
 
     if (kind === "REWARD_PACK") {
       metadata.gold = String(pack.assets.GOLD ?? 0);
-      metadata.essence = String(pack.assets.ESSENCE ?? 0);
-      metadata.diamond = String(pack.assets.DIAMOND ?? 0);
     } else {
       metadata.aiCredits = String(pack.aiCredits ?? 0);
     }

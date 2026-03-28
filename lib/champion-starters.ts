@@ -34,7 +34,7 @@ type StarterTemplateSeed = {
   imageDefenseUrl: string;
 };
 
-const STARTER_TEMPLATE_SEEDS: Record<ChampionType, StarterTemplateSeed> = {
+export const STARTER_TEMPLATE_SEEDS: Record<ChampionType, StarterTemplateSeed> = {
   GOD: {
     name: "Starter GOD",
     prompt: "Starter GOD champion available to all players.",

@@ -78,14 +78,26 @@ export default function ArenaLobbyPage() {
   const [isDeploying, setIsDeploying] = useState(false);
   const [isQuickJoining, setIsQuickJoining] = useState(false);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [lobbyNotice, setLobbyNotice] = useState<string | null>(null);
   const [showSelectionRequired, setShowSelectionRequired] = useState(false);
   const [selectionRequiredMessage, setSelectionRequiredMessage] = useState(
     "Vous n'avez pas encore 5 champions élus. Veuillez sélectionner vos héros de l'arène."
   );
+  const [aiPreparationStatus, setAiPreparationStatus] = useState<{
+    step: "checking" | "creating" | "ready" | "fallback" | "error";
+    message: string;
+    created?: boolean;
+    champions?: Array<{ id: string; type: string; imageIdleUrl?: string | null }>;
+  } | null>(null);
 
   const normalizedRoomId = useMemo(() => gameId.trim().replace(/\s+/g, "_"), [gameId]);
+  const aiGuideBusy = aiPreparationStatus?.step === "checking" || aiPreparationStatus?.step === "creating";
+  const aiGuideNeedsCreation =
+    Boolean(pendingEntry?.includeAi) &&
+    (aiPreparationStatus?.step === "fallback" || aiPreparationStatus?.step === "error");
 
   const navigateToArena = useCallback((id: string, max: number, includeAiPlayer = false) => {
+    setAiPreparationStatus(null);
     const params = new URLSearchParams({
       gameId: id,
       maxPlayers: String(max),
@@ -136,19 +148,68 @@ export default function ArenaLobbyPage() {
     }
   }, []);
 
+  const checkAiDeckStatus = useCallback(async () => {
+    setAiPreparationStatus({
+      step: "checking",
+      message: "Checking AI deck...",
+      champions: [],
+    });
+
+    try {
+      const response = await fetch("/api/ai/profile", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || "Unable to check AI deck.");
+      }
+
+      const hasDeck = data?.status === "ready";
+      setAiPreparationStatus({
+        step: hasDeck ? "ready" : "fallback",
+        message: hasDeck ? "AI deck ready." : "No AI deck found yet. You can create 5 cards now or launch the game with the fallback deck.",
+        champions: Array.isArray(data?.champions) ? data.champions : [],
+      });
+    } catch (error) {
+      setAiPreparationStatus({
+        step: "error",
+        message: error instanceof Error ? error.message : "Unable to check AI deck.",
+        champions: [],
+      });
+    }
+  }, []);
+
+  const launchPendingEntry = useCallback(() => {
+    if (hideGuideNext) {
+      localStorage.setItem(GUIDE_DISMISS_KEY, "1");
+    }
+    setShowGuide(false);
+    setAiPreparationStatus(null);
+    if (pendingEntry) {
+      navigateToArena(pendingEntry.gameId, pendingEntry.maxPlayers, Boolean(pendingEntry.includeAi));
+      setPendingEntry(null);
+    }
+  }, [hideGuideNext, navigateToArena, pendingEntry]);
+
   const openGuideOrNavigate = useCallback(async (entry: LobbyRoomSummary) => {
     setLobbyError(null);
     const canJoin = await ensureChampionSelectionReady();
     if (!canJoin) return;
+
     const dismissed = typeof window !== "undefined" && localStorage.getItem(GUIDE_DISMISS_KEY) === "1";
-    if (dismissed) {
+    if (!entry.includeAi && dismissed) {
       navigateToArena(entry.gameId, entry.maxPlayers, Boolean(entry.includeAi));
       return;
     }
+
     setPendingEntry(entry);
     setHideGuideNext(false);
     setShowGuide(true);
-  }, [ensureChampionSelectionReady, navigateToArena]);
+
+    if (entry.includeAi) {
+      void checkAiDeckStatus();
+    } else {
+      setAiPreparationStatus(null);
+    }
+  }, [checkAiDeckStatus, ensureChampionSelectionReady, navigateToArena]);
 
   const loadOpenRooms = useCallback(async () => {
     try {
@@ -156,12 +217,15 @@ export default function ArenaLobbyPage() {
       const data = (await response.json()) as { rooms?: LobbyRoomSummary[]; error?: string };
       if (!response.ok) {
         setLobbyError(data.error ?? "Impossible de charger les salons.");
+        setLobbyNotice(null);
         return;
       }
       setOpenRooms(Array.isArray(data.rooms) ? data.rooms : []);
       setLobbyError(null);
+      setLobbyNotice((current) => current);
     } catch {
       setLobbyError("Connexion lobby indisponible.");
+      setLobbyNotice(null);
     }
   }, []);
 
@@ -183,6 +247,39 @@ export default function ArenaLobbyPage() {
       socket.off("lobby_rooms_update", onRooms);
     };
   }, [socket]);
+
+  const handleCreateAiDeckFromGuide = useCallback(async () => {
+    setAiPreparationStatus({
+      step: "creating",
+      message: "Creating 5 AI cards...",
+      champions: aiPreparationStatus?.champions ?? [],
+    });
+
+    try {
+      const response = await fetch("/api/ai/profile/ensure", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || "Unable to create AI deck.");
+      }
+
+      setAiPreparationStatus({
+        step: "ready",
+        message: data?.created ? "AI deck created successfully." : "AI deck already ready.",
+        created: Boolean(data?.created),
+        champions: Array.isArray(data?.champions) ? data.champions : [],
+      });
+      await loadOpenRooms();
+    } catch (error) {
+      setAiPreparationStatus({
+        step: "error",
+        message: error instanceof Error ? error.message : "Unable to create AI deck.",
+        champions: aiPreparationStatus?.champions ?? [],
+      });
+    }
+  }, [aiPreparationStatus?.champions, loadOpenRooms]);
 
   const createRoom = useCallback(async () => {
     const roomCode = normalizedRoomId;
@@ -206,13 +303,12 @@ export default function ArenaLobbyPage() {
     try {
       setIsDeploying(true);
       setLobbyError(null);
+      setLobbyNotice(null);
       const room = await createRoom();
       setGameId(room.gameId);
-      await openGuideOrNavigate({
-        ...room,
-        includeAi,
-      });
+      setLobbyNotice(`Room ${room.gameId} created. Join it from the room list when you're ready.`);
     } catch (error) {
+      setLobbyNotice(null);
       setLobbyError(error instanceof Error ? error.message : "Erreur création room.");
     } finally {
       setIsDeploying(false);
@@ -223,6 +319,7 @@ export default function ArenaLobbyPage() {
     try {
       setIsQuickJoining(true);
       setLobbyError(null);
+      setLobbyNotice(null);
       const candidate = openRooms.find((room) => (room.currentPlayers + (room.includeAi ? 1 : 0)) < room.maxPlayers);
       if (candidate) {
         await openGuideOrNavigate(candidate);
@@ -374,9 +471,15 @@ export default function ArenaLobbyPage() {
                     {isQuickJoining ? "Scanning..." : "Quick Join"}
                   </button>
                 </div>
+
                 {lobbyError && (
                   <p className="text-xs font-mono text-rose-300 bg-rose-500/10 border border-rose-400/20 rounded-xl px-4 py-3">
                     {lobbyError}
+                  </p>
+                )}
+                {lobbyNotice && !lobbyError && (
+                  <p className="text-xs font-mono text-cyan-200 bg-cyan-500/10 border border-cyan-400/20 rounded-xl px-4 py-3">
+                    {lobbyNotice}
                   </p>
                 )}
               </div>
@@ -443,22 +546,23 @@ export default function ArenaLobbyPage() {
         <DialogContent className="w-[96vw] max-w-5xl h-[90vh] max-h-[90vh] bg-slate-950 border-white/10 text-slate-200 rounded-[2rem] p-0 overflow-hidden">
           <div className="grid h-full min-h-0 grid-cols-1 md:grid-cols-2">
             <div className="min-h-0 p-6 md:p-8 lg:p-10 flex flex-col">
+
                <DialogHeader className="shrink-0">
                   <DialogTitle className="text-4xl font-black uppercase italic leading-none">
                     Protocoles de <span className="text-cyan-400">Combat</span>
                   </DialogTitle>
                   <DialogDescription className="text-slate-500 text-sm font-mono pt-2">
-                    Lisez attentivement avant d&apos;entrer dans le vortex. Les erreurs sont fatales.
+                    Lisez attentivement avant de jouer.
                   </DialogDescription>
                </DialogHeader>
-
+               
                <div className="mt-5 space-y-3 overflow-y-auto pr-1 custom-scrollbar">
                   <div className="rounded-2xl border border-cyan-400/20 bg-cyan-500/5 p-4 space-y-2">
                     <p className="text-[10px] font-black uppercase tracking-[0.28em] text-cyan-300">R&egrave;gles Cl&eacute;s</p>
                     <p className="text-[11px] text-slate-300">1. Jeu tour par tour: seule la carte active peut agir.</p>
                     <p className="text-[11px] text-slate-300">2. Attaque principale toujours vers la droite.</p>
                     <p className="text-[11px] text-slate-300">
-                      3. La partie commence quand tous les slots sont remplis ({includeAi ? `${Math.max(1, maxPlayers - 1)} humain(s) + ChatGPT` : `${maxPlayers} humain(s)`}).
+                      3. La partie commence quand tous les slots sont remplis ({pendingEntry?.includeAi ? `${Math.max(1, pendingEntry.maxPlayers - 1)} humain(s) + ChatGPT` : `${pendingEntry?.maxPlayers ?? maxPlayers} humain(s)`}).
                     </p>
                     <p className="text-[11px] text-slate-300">4. MOVE: pendant votre tour, vous pouvez switch votre carte active uniquement avec une case tombstone.</p>
                     <p className="text-[11px] text-slate-300">5. GOD MODE: 5 cartes alli&eacute;es vivantes cons&eacute;cutives activent un mode temporaire (AOE sur tous les ennemis).</p>
@@ -485,10 +589,44 @@ export default function ArenaLobbyPage() {
                   />
                   <label htmlFor="no-show" className="text-[10px] uppercase font-bold text-slate-500">Ne plus afficher ce briefing</label>
                </div>
+
             </div>
 
             <div className="min-h-0 bg-slate-900/50 p-6 md:p-8 border-l border-white/5 flex flex-col">
                <div className="space-y-6 overflow-y-auto pr-1 custom-scrollbar">
+                 {pendingEntry?.includeAi ? (
+                   <div className="rounded-2xl border border-cyan-400/20 bg-cyan-500/5 p-4 space-y-3">
+                     <div className="flex items-center justify-between gap-3">
+                       <p className="text-[10px] font-black uppercase tracking-[0.28em] text-cyan-300">AI Deck Status</p>
+                       {aiPreparationStatus?.step === "checking" || aiPreparationStatus?.step === "creating" ? (
+                         <div className="h-4 w-4 rounded-full border-2 border-cyan-400/40 border-t-cyan-300 animate-spin" />
+                       ) : null}
+                     </div>
+                     <p className="text-[11px] text-slate-300">
+                       {aiPreparationStatus?.message || "Checking AI deck..."}
+                     </p>
+                     {Array.isArray(aiPreparationStatus?.champions) && aiPreparationStatus.champions.length > 0 ? (
+                       <div className="grid grid-cols-5 gap-2">
+                         {aiPreparationStatus.champions.map((champion) => (
+                           <div
+                             key={champion.id}
+                             className="rounded-xl border border-white/10 bg-white/5 p-2 flex flex-col items-center gap-2"
+                           >
+                             <div className="relative h-14 w-10">
+                               {champion.imageIdleUrl ? (
+                                 <Image src={champion.imageIdleUrl} alt={champion.type} fill className="object-contain" />
+                               ) : null}
+                             </div>
+                             <span className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-200">
+                               {champion.type}
+                             </span>
+                           </div>
+                         ))}
+                       </div>
+                     ) : null}
+                   </div>
+                 ) : null}
+
                  <h4 className="text-[10px] font-black uppercase tracking-[0.3em] text-cyan-400/70">Cartes Spéciales</h4>
                  <div className="grid grid-cols-1 gap-3">
                     {SPECIAL_RULES.map((card) => (
@@ -506,21 +644,36 @@ export default function ArenaLobbyPage() {
                  </div>
                </div>
 
-               <button
-                onClick={() => {
-                  if (hideGuideNext) {
-                    localStorage.setItem(GUIDE_DISMISS_KEY, "1");
-                  }
-                  setShowGuide(false);
-                  if (pendingEntry) {
-                    navigateToArena(pendingEntry.gameId, pendingEntry.maxPlayers, Boolean(pendingEntry.includeAi));
-                    setPendingEntry(null);
-                  }
-                }}
-                className="shrink-0 w-full bg-white text-slate-950 font-black uppercase py-4 rounded-2xl hover:bg-cyan-400 transition-colors mt-6"
-               >
-                 J&apos;ai compris le briefing
-               </button>
+               <div className="shrink-0 mt-6 space-y-3">
+                 {aiGuideNeedsCreation ? (
+                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                     <button
+                       onClick={() => void handleCreateAiDeckFromGuide()}
+                       disabled={aiGuideBusy}
+                       className="inline-flex items-center justify-center gap-3 rounded-full bg-cyan-500 px-5 py-4 text-sm font-black uppercase tracking-[0.12em] text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-60"
+                     >
+                       <WandSparkles size={18} />
+                       {aiPreparationStatus?.step === "creating" ? "Creating..." : "Create 5 Cards"}
+                     </button>
+                     <button
+                       onClick={launchPendingEntry}
+                       disabled={aiGuideBusy}
+                       className="inline-flex items-center justify-center gap-3 rounded-full border border-white/15 bg-white/5 px-5 py-4 text-sm font-black uppercase tracking-[0.12em] text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
+                     >
+                       <Play size={18} fill="currentColor" />
+                       Launch Game
+                     </button>
+                   </div>
+                 ) : (
+                   <button
+                    onClick={launchPendingEntry}
+                    disabled={pendingEntry?.includeAi ? aiGuideBusy : false}
+                    className="w-full bg-white text-slate-950 font-black uppercase py-4 rounded-2xl hover:bg-cyan-400 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                   >
+                     {pendingEntry?.includeAi ? "Launch Game" : "J'ai compris le briefing"}
+                   </button>
+                 )}
+               </div>
             </div>
           </div>
         </DialogContent>
@@ -553,6 +706,7 @@ export default function ArenaLobbyPage() {
           </div>
         </DialogContent>
       </Dialog>
+
     </main>
   );
 }

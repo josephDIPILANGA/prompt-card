@@ -112,6 +112,7 @@ model User {
   aiGenerationLogs    AiGenerationLog[]
   roomParticipants    GameRoomParticipant[]
   createdRooms        GameRoom[]            @relation("RoomCreator")
+  aiHostedRooms       GameRoom[]            @relation("RoomAiOwner")
 }
 
 model ChampionArchetype {
@@ -144,6 +145,11 @@ model Champion {
   imageDefenseUrl            String
   imageInjuredUrl            String?
   level                      Int            @default(0)
+  appearanceTier             Int            @default(0)
+  resolvedUpgradeTier        Int            @default(0)
+  pendingUpgradeTier         Int?
+  pendingUpgradeLevel        Int?
+  isPlayable                 Boolean        @default(true)
   appearanceUpdatesUsed      Int            @default(0)
   xp                         Int            @default(0)
   totalXp                    Int            @default(0)
@@ -329,16 +335,20 @@ model GameRoom {
   status         GameRoomStatus @default(WAITING)
   maxPlayers     Int
   currentPlayers Int            @default(0)
+  includeAi      Boolean        @default(false)
   createdById    String?
+  aiOwnerUserId  String?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   startedAt      DateTime?
   closedAt       DateTime?
 
   createdBy    User?                 @relation("RoomCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  aiOwner      User?                 @relation("RoomAiOwner", fields: [aiOwnerUserId], references: [id], onDelete: SetNull)
   participants GameRoomParticipant[]
 
   @@index([status, createdAt])
+  @@index([includeAi, status, createdAt])
 }
 
 model GameRoomParticipant {

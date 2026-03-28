@@ -8,19 +8,6 @@ const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 10;
 const ROOM_TTL_HOURS = 24;
 
-async function cleanupStaleRooms() {
-  const cutoff = new Date(Date.now() - ROOM_TTL_HOURS * 60 * 60 * 1000);
-  await prisma.gameRoom.deleteMany({
-    where: {
-      createdAt: { lt: cutoff },
-      OR: [
-        { status: GameRoomStatus.CLOSED },
-        { status: GameRoomStatus.WAITING, currentPlayers: 0 },
-      ],
-    },
-  });
-}
-
 function clampMaxPlayers(value: unknown): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return MIN_PLAYERS;
@@ -43,17 +30,19 @@ function parseIncludeAi(value: unknown): boolean {
 
 export async function GET() {
   try {
-    await cleanupStaleRooms();
+    const cutoff = new Date(Date.now() - ROOM_TTL_HOURS * 60 * 60 * 1000);
 
     const rooms = await prisma.gameRoom.findMany({
       where: {
         status: GameRoomStatus.WAITING,
+        OR: [{ createdAt: { gte: cutoff } }, { currentPlayers: { gt: 0 } }],
       },
       orderBy: [{ currentPlayers: "desc" }, { createdAt: "asc" }],
       select: {
         code: true,
         maxPlayers: true,
         currentPlayers: true,
+        includeAi: true,
         status: true,
         createdAt: true,
       },
@@ -68,7 +57,7 @@ export async function GET() {
             gameId: room.code,
             maxPlayers: room.maxPlayers,
             currentPlayers: room.currentPlayers,
-            includeAi: false,
+            includeAi: room.includeAi,
             phase: room.status === GameRoomStatus.WAITING ? "waiting" : "action",
             createdAt: room.createdAt.getTime(),
           })),
@@ -83,8 +72,6 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    await cleanupStaleRooms();
-
     const session = await getServerSession(authOptions);
     const body = (await request.json()) as { gameId?: unknown; maxPlayers?: unknown; includeAi?: unknown };
     const gameId = normalizeRoomCode(body?.gameId);
@@ -102,6 +89,8 @@ export async function POST(request: NextRequest) {
         code: true,
         maxPlayers: true,
         currentPlayers: true,
+        includeAi: true,
+        aiOwnerUserId: true,
         status: true,
         createdAt: true,
       },
@@ -124,11 +113,14 @@ export async function POST(request: NextRequest) {
                 }
               : {}),
             maxPlayers,
+            includeAi,
+            aiOwnerUserId: includeAi ? (session?.user?.id ?? null) : null,
           },
           select: {
             code: true,
             maxPlayers: true,
             currentPlayers: true,
+            includeAi: true,
             status: true,
             createdAt: true,
           },
@@ -137,12 +129,15 @@ export async function POST(request: NextRequest) {
           data: {
             code: gameId,
             maxPlayers,
+            includeAi,
             createdById: session?.user?.id ?? null,
+            aiOwnerUserId: includeAi ? (session?.user?.id ?? null) : null,
           },
           select: {
             code: true,
             maxPlayers: true,
             currentPlayers: true,
+            includeAi: true,
             status: true,
             createdAt: true,
           },
@@ -154,7 +149,7 @@ export async function POST(request: NextRequest) {
           gameId: room.code,
           maxPlayers: room.maxPlayers,
           currentPlayers: room.currentPlayers,
-          includeAi,
+          includeAi: room.includeAi,
           phase: room.status === GameRoomStatus.WAITING ? "waiting" : "action",
           createdAt: room.createdAt.getTime(),
         },

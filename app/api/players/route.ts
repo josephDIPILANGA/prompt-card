@@ -29,21 +29,25 @@ export async function GET() {
     const winsByUser = new Map<string, number>();
 
     if (userIds.length > 0) {
-      const wins = await prisma.assetLedger.groupBy({
-        by: ["userId"],
-        where: {
-          userId: { in: userIds },
-          source: AssetSource.MATCH_WIN,
-          type: AssetType.DIAMOND,
-          delta: { gt: 0 },
-        },
-        _count: {
-          _all: true,
-        },
-      });
+      try {
+        const wins = await prisma.assetLedger.groupBy({
+          by: ["userId"],
+          where: {
+            userId: { in: userIds },
+            source: AssetSource.MATCH_WIN,
+            type: AssetType.GOLD,
+            delta: { gt: 0 },
+          },
+          _count: {
+            _all: true,
+          },
+        });
 
-      for (const row of wins) {
-        winsByUser.set(row.userId, row._count._all);
+        for (const row of wins) {
+          winsByUser.set(row.userId, row._count._all);
+        }
+      } catch (error) {
+        console.error("[PLAYERS] Failed to aggregate wins, falling back to zero wins:", error);
       }
     }
 
@@ -66,4 +70,3 @@ export async function GET() {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-

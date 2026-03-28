@@ -97,6 +97,7 @@ export interface GameState {
   matchType: MatchType;
   phase: GamePhase;
   turnIndex: number;
+  turnActionStep: 0 | 1;
   turnCount: number;
   currentPlayerCardIndex: number;
   winnerId?: string;
@@ -117,7 +118,7 @@ export interface GameState {
     message?: string;
     updatedAt: number;
   };
-  lastPlayedCardByPlayer?: Record<string, string>;
+  playedCardIdsByPlayer?: Record<string, string[]>;
   arena: CardInstance[]; // tableau circulaire global
   timeline: number; // secondes restantes
   lastAction?: {
@@ -157,7 +158,7 @@ export interface GameState {
 export interface PlayerActionPayload {
   gameId: string;
   cardId: string;
-  type: 'ATTACK' | 'DEFEND' | 'SPECIAL' | 'MOVE';
+  type: 'ATTACK' | 'DEFEND' | 'SPECIAL' | 'MOVE' | 'SKIP_SPECIAL';
   targetIds?: string[];
   specialCardId?: string;
 }

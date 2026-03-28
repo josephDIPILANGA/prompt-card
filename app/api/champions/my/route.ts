@@ -5,6 +5,8 @@ import { authOptions } from "@/lib/authoptions";
 import { getRecoveryPercent, isChampionRecovered } from "@/lib/champion-recovery";
 import { ensureUserHasStarterChampions, isStarterSchemaMissingError } from "@/lib/champion-starters";
 
+const AI_PROFILE_CATEGORY = "AI_PROFILE";
+
 function hasMissingRecoveryColumns(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   const lower = message.toLowerCase();
@@ -44,7 +46,10 @@ export async function GET(_request: NextRequest) {
       });
 
       const champions = await prisma.champion.findMany({
-        where: { userId },
+        where: {
+          userId,
+          category: { not: AI_PROFILE_CATEGORY },
+        },
         include: { archetype: true },
         orderBy: { createdAt: "desc" },
       });
@@ -67,7 +72,10 @@ export async function GET(_request: NextRequest) {
       if (!hasMissingRecoveryColumns(error)) throw error;
 
       const champions = await prisma.champion.findMany({
-        where: { userId },
+        where: {
+          userId,
+          category: { not: AI_PROFILE_CATEGORY },
+        },
         select: {
           id: true,
           userId: true,
@@ -80,6 +88,11 @@ export async function GET(_request: NextRequest) {
           imageAttackUrl: true,
           imageDefenseUrl: true,
           level: true,
+          appearanceTier: true,
+          resolvedUpgradeTier: true,
+          pendingUpgradeTier: true,
+          pendingUpgradeLevel: true,
+          isPlayable: true,
           appearanceUpdatesUsed: true,
           xp: true,
           totalXp: true,

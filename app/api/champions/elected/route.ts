@@ -5,10 +5,17 @@ import { authOptions } from "@/lib/authoptions";
 import { getRecoveryPercent, isChampionRecovered } from "@/lib/champion-recovery";
 import { ensureUserHasStarterChampions, isStarterSchemaMissingError } from "@/lib/champion-starters";
 
+const AI_PROFILE_CATEGORY = "AI_PROFILE";
+
 function hasMissingRecoveryColumns(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   const lower = message.toLowerCase();
-  return lower.includes("does not exist") || lower.includes("unknown field");
+  return (
+    lower.includes("does not exist") ||
+    lower.includes("unknown field") ||
+    lower.includes("invalid `prisma.") ||
+    lower.includes("available options are marked with ?")
+  );
 }
 
 export async function GET(_request: NextRequest) {
@@ -63,6 +70,11 @@ export async function GET(_request: NextRequest) {
               level: true,
               xp: true,
               xpToNextLevel: true,
+              appearanceTier: true,
+              resolvedUpgradeTier: true,
+              pendingUpgradeTier: true,
+              pendingUpgradeLevel: true,
+              isPlayable: true,
               isRecovering: true,
               recoveryStartedAt: true,
               recoveryEndsAt: true,
@@ -120,6 +132,11 @@ export async function GET(_request: NextRequest) {
               level: true,
               xp: true,
               xpToNextLevel: true,
+              appearanceTier: true,
+              resolvedUpgradeTier: true,
+              pendingUpgradeTier: true,
+              pendingUpgradeLevel: true,
+              isPlayable: true,
               imageIdleUrl: true,
               imageAttackUrl: true,
               imageDefenseUrl: true,
@@ -187,15 +204,17 @@ export async function PUT(request: NextRequest) {
 
     const dedupedChampionIds = [...new Set(championIds)];
 
-    let ownedChampions: Array<{ id: string; isRecovering?: boolean; recoveryEndsAt?: Date | null }> = [];
+    let ownedChampions: Array<{ id: string; isRecovering?: boolean; recoveryEndsAt?: Date | null; isPlayable?: boolean }> = [];
     try {
       ownedChampions = await prisma.champion.findMany({
         where: {
           userId,
           id: { in: dedupedChampionIds },
+          category: { not: AI_PROFILE_CATEGORY },
         },
         select: {
           id: true,
+          isPlayable: true,
           isRecovering: true,
           recoveryEndsAt: true,
         },
@@ -206,10 +225,11 @@ export async function PUT(request: NextRequest) {
         where: {
           userId,
           id: { in: dedupedChampionIds },
+          category: { not: AI_PROFILE_CATEGORY },
         },
         select: { id: true },
       });
-      ownedChampions = fallbackOwnedChampions.map((c) => ({ id: c.id, isRecovering: false, recoveryEndsAt: null }));
+      ownedChampions = fallbackOwnedChampions.map((c) => ({ id: c.id, isRecovering: false, recoveryEndsAt: null, isPlayable: true }));
     }
 
     if (ownedChampions.length !== dedupedChampionIds.length) {
@@ -218,6 +238,11 @@ export async function PUT(request: NextRequest) {
 
     const now = new Date();
     try {
+      const upgradeLockedChampion = ownedChampions.find((champion) => champion.isPlayable === false);
+      if (upgradeLockedChampion) {
+        return NextResponse.json({ error: "Upgrade Required" }, { status: 400 });
+      }
+
       const notReadyChampion = ownedChampions.find((champion) => {
         return champion.isRecovering === true && (!champion.recoveryEndsAt || champion.recoveryEndsAt > now);
       });
@@ -256,6 +281,11 @@ export async function PUT(request: NextRequest) {
               level: true,
               xp: true,
               xpToNextLevel: true,
+              appearanceTier: true,
+              resolvedUpgradeTier: true,
+              pendingUpgradeTier: true,
+              pendingUpgradeLevel: true,
+              isPlayable: true,
               isRecovering: true,
               recoveryStartedAt: true,
               recoveryEndsAt: true,
@@ -308,6 +338,11 @@ export async function PUT(request: NextRequest) {
               level: true,
               xp: true,
               xpToNextLevel: true,
+              appearanceTier: true,
+              resolvedUpgradeTier: true,
+              pendingUpgradeTier: true,
+              pendingUpgradeLevel: true,
+              isPlayable: true,
               imageIdleUrl: true,
               imageAttackUrl: true,
               imageDefenseUrl: true,

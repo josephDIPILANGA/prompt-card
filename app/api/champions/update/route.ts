@@ -3,7 +3,10 @@ import { getServerSession } from "next-auth";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/authoptions";
 import { DEFAULT_CHAMPION_ANIMATION_QUALITY, isChampionAnimationQuality } from "@/lib/champion-animation";
+import { debitAssets, getMissingAssets } from "@/lib/billing";
+import { getChampionUpgradeCost } from "@/lib/champion-upgrade";
 import { Prisma, type ChampionAnimationQuality as PrismaChampionAnimationQuality } from "@/app/generated/prisma";
+import { AssetSource } from "@/app/generated/prisma";
 
 type ChampionImageStates = {
   idle: string;
@@ -73,6 +76,10 @@ export async function PATCH(request: NextRequest) {
         id: true,
         level: true,
         appearanceUpdatesUsed: true,
+        pendingUpgradeTier: true,
+        pendingUpgradeLevel: true,
+        appearanceTier: true,
+        resolvedUpgradeTier: true,
       },
     });
 
@@ -80,12 +87,32 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Champion introuvable." }, { status: 404 });
     }
 
-    const availableUpgrades = Math.max(0, champion.level - champion.appearanceUpdatesUsed);
-    if (availableUpgrades <= 0) {
-      return NextResponse.json(
-        { error: "Aucun upgrade disponible pour ce champion." },
-        { status: 403 }
-      );
+    const hasPendingUpgrade = Boolean(champion.pendingUpgradeTier);
+    if (!hasPendingUpgrade) {
+      const availableUpgrades = Math.max(0, champion.level - champion.appearanceUpdatesUsed);
+      if (availableUpgrades <= 0) {
+        return NextResponse.json(
+          { error: "Aucun upgrade disponible pour ce champion." },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (hasPendingUpgrade) {
+      const cost = getChampionUpgradeCost("UPGRADE_LOOK", champion.pendingUpgradeTier);
+      const missing = await getMissingAssets(userId, cost);
+      if (missing.length > 0) {
+        return NextResponse.json(
+          { error: "Missing assets.", missing, upgradeRequired: true },
+          { status: 400 }
+        );
+      }
+
+      await debitAssets({
+        userId,
+        amounts: cost,
+        source: AssetSource.CRAFT,
+      });
     }
 
     const updated = await prisma.champion.update({
@@ -102,12 +129,26 @@ export async function PATCH(request: NextRequest) {
         appearanceUpdatesUsed: {
           increment: 1,
         },
+        ...(hasPendingUpgrade
+          ? {
+              appearanceTier: champion.pendingUpgradeTier ?? champion.appearanceTier,
+              resolvedUpgradeTier: champion.pendingUpgradeTier ?? champion.resolvedUpgradeTier,
+              pendingUpgradeTier: null,
+              pendingUpgradeLevel: null,
+              isPlayable: true,
+            }
+          : {}),
         ...(prompt ? { prompt } : {}),
       },
       select: {
         id: true,
         level: true,
         appearanceUpdatesUsed: true,
+        appearanceTier: true,
+        resolvedUpgradeTier: true,
+        pendingUpgradeTier: true,
+        pendingUpgradeLevel: true,
+        isPlayable: true,
       },
     });
 

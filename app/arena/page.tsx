@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSocket } from '@/hooks/useSocket';
 import { GameState, CardInstance, CardType, JoinGamePayload, MatchType, PlayerDeckCard, SpecialCard } from "@/shared/types";
-import { Shield, Star, Sword, MoveRight, UserRound } from 'lucide-react';
+import { Shield, Star, Sword, MoveRight, UserRound, MessageSquareText, X } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { cn } from "@/lib/utils";
@@ -56,6 +56,138 @@ function getReactionMessages(state: GameState, action: NonNullable<GameState["la
   }
 
   return messages;
+}
+
+type MatchChatSpeaker = "me" | "ai" | "opponent" | "system";
+type MatchChatKind = "turn" | "action" | "reason" | "reaction" | "system" | "thinking";
+
+type MatchChatMessage = {
+  id: string;
+  speaker: MatchChatSpeaker;
+  kind: MatchChatKind;
+  label: string;
+  text: string;
+  timestamp: number;
+};
+
+function humanizeCombatLabel(text: string): string {
+  return text
+    .replaceAll("_", " ")
+    .replace("FORTIFY MODE ENGAGED", "used Fortify")
+    .replace("STRIKE", "strike")
+    .trim();
+}
+
+function buildMatchChatMessage(log: { id: string; text: string; timestamp: number }, myRealId: string): MatchChatMessage {
+  const raw = log.text.trim();
+
+  if (raw === "CHATGPT::THINKING") {
+    return {
+      id: log.id,
+      speaker: "ai",
+      kind: "thinking",
+      label: "ChatGPT",
+      text: "Thinking...",
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw.startsWith("CHATGPT::")) {
+    return {
+      id: log.id,
+      speaker: "ai",
+      kind: "reason",
+      label: "ChatGPT",
+      text: raw.replace("CHATGPT::", "").trim(),
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw === "COMMAND::YOUR_TURN") {
+    return {
+      id: log.id,
+      speaker: "me",
+      kind: "turn",
+      label: "Turn",
+      text: "Your turn",
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw === "SCAN::ENEMY_TURN") {
+    return {
+      id: log.id,
+      speaker: "opponent",
+      kind: "turn",
+      label: "Turn",
+      text: "Opponent turn",
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw.startsWith("YOU::")) {
+    return {
+      id: log.id,
+      speaker: "me",
+      kind: "action",
+      label: "You",
+      text: humanizeCombatLabel(raw.replace("YOU::", "")),
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw.startsWith("OPPONENT::")) {
+    return {
+      id: log.id,
+      speaker: "opponent",
+      kind: "action",
+      label: "Opponent",
+      text: humanizeCombatLabel(raw.replace("OPPONENT::", "")),
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw.startsWith("REACTION::")) {
+    return {
+      id: log.id,
+      speaker: "system",
+      kind: "reaction",
+      label: "Reaction",
+      text: raw.replace("REACTION::", "").replaceAll("_", " ").trim(),
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw === "CRITICAL::SIGNAL_LOST") {
+    return {
+      id: log.id,
+      speaker: "system",
+      kind: "system",
+      label: "System",
+      text: "Defeat",
+      timestamp: log.timestamp,
+    };
+  }
+
+  if (raw === "VICTORY::GRID_SECURED") {
+    return {
+      id: log.id,
+      speaker: "system",
+      kind: "system",
+      label: "System",
+      text: "Victory",
+      timestamp: log.timestamp,
+    };
+  }
+
+  return {
+    id: log.id,
+    speaker: myRealId && raw.includes(myRealId) ? "me" : "system",
+    kind: "system",
+    label: "System",
+    text: raw.replaceAll("::", " ").replaceAll("_", " ").trim(),
+    timestamp: log.timestamp,
+  };
 }
 
 // --- Heal Particles Effect ---
@@ -595,9 +727,17 @@ function SpecialCardItem({ card, onSelect }: { card: SpecialCard, onSelect?: (ca
 }
 
 // --- Special Cards Carousel ---
-function SpecialCardsCarousel({ cards, onSelect }: { cards: SpecialCard[], onSelect?: (card: SpecialCard) => void }) {
+function SpecialCardsCarousel({
+  cards,
+  onSelect,
+  disabled = false,
+}: {
+  cards: SpecialCard[],
+  onSelect?: (card: SpecialCard) => void,
+  disabled?: boolean,
+}) {
   return (
-    <div className="flex gap-1.5 sm:gap-2.5 items-end justify-start overflow-x-auto overflow-y-hidden py-1.5 sm:py-2 px-0.5 sm:px-1 h-[84px] sm:h-24 md:h-28 min-w-0">
+    <div className={cn("flex gap-1.5 sm:gap-2.5 items-end justify-start overflow-x-auto overflow-y-hidden py-1.5 sm:py-2 px-0.5 sm:px-1 h-[84px] sm:h-24 md:h-28 min-w-0", disabled ? "opacity-45 pointer-events-none" : "")}>
       <AnimatePresence mode="popLayout" initial={false}>
         {cards.map((card) => (
           <div key={card.id} className="w-14 h-[74px] sm:w-16 sm:h-20 md:w-20 md:h-24 shrink-0">
@@ -633,7 +773,8 @@ export default function ArenaPage() {
   const [activeAction, setActiveAction] = useState<GameState['lastAction'] | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
   const [targetingRange, setTargetingRange] = useState<number | null>(null);
-  const [gameLogs, setGameLogs] = useState<{ id: string, text: string, type: 'info' | 'action' | 'system' | 'timer' }[]>([]);
+  const [gameLogs, setGameLogs] = useState<{ id: string, text: string, type: 'info' | 'action' | 'system' | 'timer', timestamp: number }[]>([]);
+  const [showMatchRecap, setShowMatchRecap] = useState(false);
   // Pour savoir quelle carte spéciale est en attente d'être utilisée
   const [specialCardPending, setSpecialCardPending] = useState<SpecialCard | null>(null);
   const [swapFirstTargetId, setSwapFirstTargetId] = useState<string | null>(null);
@@ -658,6 +799,7 @@ export default function ArenaPage() {
   const lastAiStateRef = useRef<number>(0);
   const lastTurnIndexRef = useRef<number>(-1);
   const lastCardIndexRef = useRef<number>(-1);
+  const lastTurnActionStepRef = useRef<number>(-1);
   const attackImageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attackFrameTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const actionAnimationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -735,10 +877,16 @@ export default function ArenaPage() {
 
   const addLog = useCallback((text: string, type: 'info' | 'action' | 'system' | 'timer' = 'info') => {
     setGameLogs(prev => {
-      const newLogs = [{ id: Math.random().toString(36).substr(2, 9), text, type }, ...prev,];
+      const newLogs = [{ id: Math.random().toString(36).substr(2, 9), text, type, timestamp: Date.now() }, ...prev,];
       return newLogs.slice(0, 20); // Garder les 20 derniers à droite
     });
   }, []);
+
+  const matchRecapMessages = useMemo<MatchChatMessage[]>(() => {
+    return [...gameLogs]
+      .reverse()
+      .map((log) => buildMatchChatMessage(log, myRealId));
+  }, [gameLogs, myRealId]);
 
   const clearAttackFrameAnimation = useCallback(() => {
     attackFrameTimeoutsRef.current.forEach((timeoutId) => clearTimeout(timeoutId));
@@ -1037,11 +1185,12 @@ export default function ArenaPage() {
       );
 
       // Détecter changement de tour
-      if (state.phase === 'action' && (state.turnIndex !== lastTurnIndexRef.current || state.currentPlayerCardIndex !== lastCardIndexRef.current)) {
+      if (state.phase === 'action' && (state.turnIndex !== lastTurnIndexRef.current || state.currentPlayerCardIndex !== lastCardIndexRef.current || state.turnActionStep !== lastTurnActionStepRef.current)) {
         const currentPlayer = state.players[state.turnIndex];
         const isMyTurn = currentPlayer.playerId === resolvedPlayerId;
+        const isNewTurnOwner = state.turnIndex !== lastTurnIndexRef.current;
 
-        if (state.turnIndex !== lastTurnIndexRef.current) {
+        if (isNewTurnOwner) {
           addLog(isMyTurn ? "COMMAND::YOUR_TURN" : "SCAN::ENEMY_TURN", isMyTurn ? 'info' : 'system');
         }
         if (isMyTurn) {
@@ -1056,13 +1205,24 @@ export default function ArenaPage() {
 
         lastTurnIndexRef.current = state.turnIndex;
         lastCardIndexRef.current = state.currentPlayerCardIndex;
-        setActionChoiceMadeThisTurn(false);
-        setSpecialCardPending(null);
-        setSwapFirstTargetId(null);
-        setMovePending(false);
-        setWarriorTargeting(false);
-        setTargetingRange(null);
-        setSelectedCardId(null);
+        lastTurnActionStepRef.current = state.turnActionStep;
+        if (isNewTurnOwner || state.turnActionStep === 0) {
+          setActionChoiceMadeThisTurn(false);
+          setSpecialCardPending(null);
+          setSwapFirstTargetId(null);
+          setMovePending(false);
+          setWarriorTargeting(false);
+          setTargetingRange(null);
+          setSelectedCardId(null);
+        } else if (state.turnActionStep === 1) {
+          setActionChoiceMadeThisTurn(true);
+          setSpecialCardPending(null);
+          setSwapFirstTargetId(null);
+          setMovePending(false);
+          setWarriorTargeting(false);
+          setTargetingRange(null);
+          setSelectedCardId(null);
+        }
       }
 
       // Détecter Victoire
@@ -1133,23 +1293,29 @@ export default function ArenaPage() {
   useEffect(() => {
     if (!selectedCardId || !gameState) return;
     const selectedCard = gameState.arena.find((card) => card.id === selectedCardId);
-    if (!selectedCard || selectedCard.ownerId !== myRealId || selectedCard.status === 'tombstone') {
+    const myLivingCards = gameState.arena.filter((card) => card.ownerId === myRealId && card.status !== 'tombstone');
+    const playedCardIdsThisCycle = new Set(gameState.playedCardIdsByPlayer?.[myRealId] ?? []);
+    const selectedCardLocked = myLivingCards.length > 1 && playedCardIdsThisCycle.has(selectedCardId);
+    if (!selectedCard || selectedCard.ownerId !== myRealId || selectedCard.status === 'tombstone' || selectedCardLocked) {
       setSelectedCardId(null);
     }
   }, [gameState, myRealId, selectedCardId]);
 
   const handleSelectSpecialCard = (card: SpecialCard) => {
+    if (!isSpecialActionPhase) {
+      toast.info("SPECIAL_LOCKED", {
+        description: "COMPLETE_YOUR_MAIN_ACTION_FIRST",
+      });
+      return;
+    }
+
     const selectedCard = selectedCardId
       ? gameState?.arena.find((entry) => entry.id === selectedCardId)
       : null;
     const actionSourceCard = selectedCard && selectedCard.ownerId === myRealId && selectedCard.status !== 'tombstone'
       ? selectedCard
       : gameState?.arena.find((entry) => entry.ownerId === myRealId && entry.status !== 'tombstone') ?? null;
-    const eligibleSourceCard = actionSourceCard && actionSourceCard.id !== blockedCardId
-      ? actionSourceCard
-      : gameState?.arena.find(
-          (entry) => entry.ownerId === myRealId && entry.status !== 'tombstone' && entry.id !== blockedCardId
-        ) ?? null;
+    const eligibleSourceCard = actionSourceCard;
 
     if (!eligibleSourceCard) {
       toast.info("NO_AVAILABLE_CARD", {
@@ -1273,7 +1439,30 @@ export default function ArenaPage() {
     ? Array.from({ length: gameState.maxPlayers }, (_, index) => gameState.players[index] ?? null)
     : [];
   const isMyTurn = gameState?.players?.[gameState.turnIndex]?.playerId === myRealId;
-  const blockedCardId = isMyTurn ? gameState?.lastPlayedCardByPlayer?.[myRealId] ?? null : null;
+  const isMainActionPhase = isMyTurn && gameState?.turnActionStep === 0;
+  const isSpecialActionPhase = isMyTurn && gameState?.turnActionStep === 1;
+  const myLivingCardIds = gameState
+    ? gameState.arena.filter((card) => card.ownerId === myRealId && card.status !== 'tombstone').map((card) => card.id)
+    : [];
+  const blockedCardIds = isMyTurn && myLivingCardIds.length > 1
+    ? gameState?.playedCardIdsByPlayer?.[myRealId] ?? []
+    : [];
+  const blockedCardIdSet = new Set(blockedCardIds);
+
+  const handleSkipSpecial = useCallback(() => {
+    if (!gameState || !isSpecialActionPhase) return;
+    const actionSourceCard = gameState.arena.find((entry) => entry.ownerId === myRealId && entry.status !== 'tombstone');
+    if (!actionSourceCard) return;
+
+    socket?.emit('player_action', {
+      gameId: gameState.gameId,
+      cardId: actionSourceCard.id,
+      type: 'SKIP_SPECIAL',
+    });
+
+    setSpecialCardPending(null);
+    setSwapFirstTargetId(null);
+  }, [gameState, isSpecialActionPhase, myRealId, socket]);
 
   const getSmartTargetsList = (cardId: string, range: number): string[] => {
     if (!gameState) return [];
@@ -1473,12 +1662,12 @@ export default function ArenaPage() {
     const actionSourceCard = selectedCard && selectedCard.ownerId === myRealId && selectedCard.status !== 'tombstone'
       ? selectedCard
       : gameState.arena.find((entry) => entry.ownerId === myRealId && entry.status !== 'tombstone') ?? null;
-    const isBlockedSelectedCard = Boolean(selectedCard && blockedCardId === selectedCard.id);
+    const isBlockedSelectedCard = Boolean(selectedCard && blockedCardIdSet.has(selectedCard.id));
 
     // --- NOUVEAU : Si on est en mode "Utilisation de Carte Spéciale" (Potion, Phoenix, etc.) ---
     if (specialCardPending) {
       const targetCard = gameState.arena.find(c => c.id === cardId);
-      if (!actionSourceCard || (blockedCardId && actionSourceCard.id === blockedCardId)) {
+      if (!actionSourceCard) {
         addLog("SYSTEM::NO_AVAILABLE_CARD_FOR_SPECIAL", 'info');
         return;
       }
@@ -1549,7 +1738,7 @@ export default function ArenaPage() {
     if (!card) return;
     if (isBlockedSelectedCard) {
       toast.info("CARD_LOCKED_THIS_TURN", {
-        description: "YOU_CANNOT_PLAY_THE_SAME_CARD_TWO_TURNS_IN_A_ROW",
+        description: "THIS_CARD_MUST_WAIT_UNTIL_THE_OTHER_LIVING_CARDS_FINISH_THEIR_CYCLE",
       });
       return;
     }
@@ -1671,7 +1860,7 @@ export default function ArenaPage() {
   };
 
   const myMatchRewards = gameState.matchRewardsByPlayer?.[myRealId] ?? { GOLD: 0, ESSENCE: 0, DIAMOND: 0 };
-  const hasAnyMatchReward = (myMatchRewards.GOLD + myMatchRewards.ESSENCE + myMatchRewards.DIAMOND) > 0;
+  const hasAnyMatchReward = myMatchRewards.GOLD > 0;
   const myGodLinkActive = Boolean(gameState.godLineByPlayer?.[myRealId]?.active);
   const enemyGodLinkActive = gameState.players.some(
     (player) => player.playerId !== myRealId && Boolean(gameState.godLineByPlayer?.[player.playerId]?.active)
@@ -1739,7 +1928,7 @@ export default function ArenaPage() {
           <div className="text-2xl font-black italic tracking-tighter text-sky-100 tabular-nums">00:{gameState.timeline.toString().padStart(2, '0')}</div>
           <div className="w-56 h-1.5 bg-slate-950/40 border border-white/5 rounded-full overflow-hidden shadow-inner">
             <motion.div
-              animate={{ width: `${(gameState.timeline / 20) * 100}%` }}
+              animate={{ width: `${(gameState.timeline / 25) * 100}%` }}
               className="h-full bg-gradient-to-r from-sky-400 to-sky-600 rounded-full"
             />
           </div>
@@ -1793,7 +1982,7 @@ export default function ArenaPage() {
                     log.type === 'system' ? 'border-rose-500/30 bg-rose-500/5 text-rose-300' :
                       'border-white/5 bg-white/5 text-white/50'}`}
               >
-                <span className="opacity-30">[{new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}]</span>
+                <span className="opacity-30">[{new Date(log.timestamp).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}]</span>
                 {log.text}
               </motion.div>
             ))}
@@ -2298,9 +2487,14 @@ export default function ArenaPage() {
             </div>
           </div>
 	          <div className="grid grid-cols-2 md:grid-cols-2 gap-1.5 sm:gap-2">
-            {!selectedCardId && gameState.players[gameState.turnIndex].playerId === myRealId ? (
-              <div className="col-span-2 rounded-lg border border-white/8 bg-white/[0.03] px-2 py-3 text-center text-[8px] sm:text-[9px] md:text-[10px] font-black uppercase tracking-[0.16em] text-white/35">
-                IT'S YOUR TURN (CHOOSE A CARD)
+            {!selectedCardId && isMainActionPhase ? (
+              <div className="col-span-2 rounded-lg border border-sky-300/20 bg-sky-400/[0.10] px-2 py-3 text-center text-[8px] sm:text-[9px] md:text-[10px] font-black uppercase tracking-[0.16em] text-sky-50 shadow-[0_0_18px_rgba(56,189,248,0.12)] animate-pulse">
+                YOUR TURN 0/2
+              </div>
+            ) : null}
+            {isSpecialActionPhase ? (
+              <div className="col-span-2 rounded-lg border border-amber-300/20 bg-amber-400/[0.10] px-2 py-3 text-center text-[8px] sm:text-[9px] md:text-[10px] font-black uppercase tracking-[0.16em] text-amber-50 shadow-[0_0_18px_rgba(251,191,36,0.12)] animate-pulse">
+                YOUR TURN 1/2 · CHOOSE SPECIAL CARD
               </div>
             ) : null}
 	            {targetingRange ? (
@@ -2327,7 +2521,7 @@ export default function ArenaPage() {
 	              <>
 	                <button
 	                  onClick={() => selectedCardId && handleAction(selectedCardId, 'ATTACK')}
-	                  disabled={!selectedCardId || !!specialCardPending || movePending || gameState.players[gameState.turnIndex].playerId !== myRealId || !!gameState.winnerId}
+	                  disabled={!selectedCardId || !isMainActionPhase || !!specialCardPending || movePending || !!gameState.winnerId}
 	                  aria-label="Attack"
                   className={cn(
                     "h-8 sm:h-9 md:h-10 rounded-lg border transition-all text-[11px] font-black uppercase tracking-widest disabled:opacity-20 shadow-lg flex items-center justify-center gap-1",
@@ -2342,7 +2536,7 @@ export default function ArenaPage() {
 
 	                <button
 	                  onClick={() => selectedCardId && handleAction(selectedCardId, 'DEFEND')}
-	                  disabled={!selectedCardId || !!specialCardPending || movePending || gameState.players[gameState.turnIndex].playerId !== myRealId || !!gameState.winnerId}
+	                  disabled={!selectedCardId || !isMainActionPhase || !!specialCardPending || movePending || !!gameState.winnerId}
 	                  aria-label="Fortify"
                   className="h-8 sm:h-9 md:h-10 rounded-lg border border-white/5 bg-white/5 hover:bg-white/10 transition-all text-[11px] font-black uppercase tracking-widest disabled:opacity-20 flex items-center justify-center gap-1"
                 >
@@ -2351,7 +2545,7 @@ export default function ArenaPage() {
                 </button>
 	                <button
 	                  onClick={() => selectedCardId && handleAction(selectedCardId, 'MOVE')}
-	                  disabled={!selectedCardId || !!specialCardPending || warriorTargeting || gameState.players[gameState.turnIndex].playerId !== myRealId || !!gameState.winnerId}
+	                  disabled={!selectedCardId || !isMainActionPhase || !!specialCardPending || warriorTargeting || !!gameState.winnerId}
 	                  aria-label="Move"
                   className={cn(
                     "h-8 sm:h-9 md:h-10 col-span-2 rounded-lg border transition-all text-[11px] font-black uppercase tracking-widest disabled:opacity-20 flex items-center justify-center gap-1",
@@ -2361,8 +2555,17 @@ export default function ArenaPage() {
                   )}
                 >
                   <MoveRight size={20} className="sm:w-4 sm:h-4" />
-                  <span className="hidden md:inline">{movePending ? "Select Tombstone" : "Move"}</span>
-                </button>
+	                  <span className="hidden md:inline">{movePending ? "Select Tombstone" : "Move"}</span>
+	                </button>
+                  {isSpecialActionPhase ? (
+                    <button
+                      onClick={handleSkipSpecial}
+                      className="h-8 sm:h-9 md:h-10 col-span-2 rounded-lg border border-amber-300/35 bg-amber-500/10 hover:bg-amber-400/20 text-amber-100 transition-all text-[11px] font-black uppercase tracking-widest flex items-center justify-center gap-1"
+                    >
+                      <span className="hidden md:inline">Skip Special</span>
+                      <span className="md:hidden">Skip</span>
+                    </button>
+                  ) : null}
               </>
             )}
           </div>
@@ -2378,7 +2581,7 @@ export default function ArenaPage() {
             {gameState.arena.filter(c => c.ownerId === myRealId).map((card) => {
               const isActiveInLoop = selectedCardId === card.id;
               const isGodEmpowered = Boolean(card.modifiers?.godEmpowered) && card.status !== 'tombstone';
-              const isBlockedForTurn = blockedCardId === card.id && isMyTurn;
+              const isBlockedForTurn = isMyTurn && blockedCardIdSet.has(card.id);
               return (
                 <div key={card.id} className="w-full h-full flex items-center justify-center min-w-0">
                   <motion.div
@@ -2388,7 +2591,7 @@ export default function ArenaPage() {
                       } else if (specialCardPending?.name === 'Changement de place') {
                         handleAction(card.id, 'SPECIAL');
                       } else if (
-                        gameState.players[gameState.turnIndex].playerId === myRealId &&
+                        isMainActionPhase &&
                         card.status !== 'tombstone' &&
                         !isBlockedForTurn
                       ) {
@@ -2433,9 +2636,11 @@ export default function ArenaPage() {
                         className="absolute inset-0 bg-amber-400/20 pointer-events-none"
                       />
                     )}
+
                     <div className="text-[8px] sm:text-[9px] text-white/40 font-mono absolute top-1.5 sm:top-2">
                       {card.type.slice(0, 3)}
                     </div>
+
                     <div className="relative w-full h-full flex items-center justify-center px-1 pt-4 sm:pt-5 pb-1.5 sm:pb-2">
                       <>
                         <div className="absolute inset-1.5 sm:inset-2 rounded-full bg-sky-400/15 blur-lg sm:blur-xl" />
@@ -2446,6 +2651,7 @@ export default function ArenaPage() {
                         />
                       </>
                     </div>
+
                     {isActiveInLoop && (
                       <motion.div
                         animate={{ opacity: [0, 1, 0] }}
@@ -2453,6 +2659,7 @@ export default function ArenaPage() {
                         className="absolute inset-0 bg-sky-400/10 pointer-events-none"
                       />
                     )}
+
                   </motion.div>
                 </div>
               );
@@ -2467,7 +2674,12 @@ export default function ArenaPage() {
             <span className="truncate">Strategic_Overlay</span>
           </div>
           <div className="relative overflow-x-auto overflow-y-hidden min-w-0">
-            <SpecialCardsCarousel cards={gameState.specialCardsPool || []} onSelect={handleSelectSpecialCard} />
+            <SpecialCardsCarousel cards={gameState.specialCardsPool || []} onSelect={handleSelectSpecialCard} disabled={!isSpecialActionPhase} />
+            {!isSpecialActionPhase ? (
+              <div className="mt-2 text-center text-[8px] sm:text-[9px] font-black uppercase tracking-[0.14em] text-white/25">
+                Special phase unlocks after your main action
+              </div>
+            ) : null}
           </div>
         </div>
       </footer>
@@ -2497,18 +2709,10 @@ export default function ArenaPage() {
                   <div className="text-[9px] font-black uppercase tracking-[0.25em] text-white/50 mb-2 text-center">
                     MATCH_REWARDS
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <div className="rounded-lg border border-amber-300/30 bg-amber-500/10 px-2 py-2 text-center">
                       <div className="text-[9px] font-mono uppercase text-amber-200/80">Gold</div>
                       <div className="text-lg font-black text-amber-300">+{myMatchRewards.GOLD}</div>
-                    </div>
-                    <div className="rounded-lg border border-slate-300/30 bg-slate-300/10 px-2 py-2 text-center">
-                      <div className="text-[9px] font-mono uppercase text-slate-200/80">Essence</div>
-                      <div className="text-lg font-black text-slate-100">+{myMatchRewards.ESSENCE}</div>
-                    </div>
-                    <div className="rounded-lg border border-cyan-300/30 bg-cyan-500/10 px-2 py-2 text-center">
-                      <div className="text-[9px] font-mono uppercase text-cyan-200/80">Diamond</div>
-                      <div className="text-lg font-black text-cyan-300">+{myMatchRewards.DIAMOND}</div>
                     </div>
                   </div>
                 </div>
@@ -2564,6 +2768,13 @@ export default function ArenaPage() {
                   </button>
                 )}
                 <button
+                  onClick={() => setShowMatchRecap(true)}
+                  className="px-6 py-3 rounded-full font-black text-sm uppercase tracking-widest transition-all border border-cyan-300/35 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25 inline-flex items-center gap-2"
+                >
+                  <MessageSquareText size={16} />
+                  MATCH CHAT
+                </button>
+                <button
                   onClick={() => router.push("/champions")}
                   className="px-6 py-3 rounded-full font-black text-sm uppercase tracking-widest transition-all border border-white/25 bg-white/10 text-white hover:bg-white/20 inline-flex items-center gap-2"
                 >
@@ -2574,6 +2785,91 @@ export default function ArenaPage() {
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showMatchRecap && gameState?.winnerId ? (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.96, y: 24 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 24 }}
+              className="w-full max-w-2xl max-h-[85vh] overflow-hidden rounded-[2rem] border border-white/10 bg-slate-950 shadow-[0_0_60px_rgba(15,23,42,0.65)]"
+            >
+              <div className="flex items-center justify-between border-b border-white/10 px-6 py-5">
+                <div>
+                  <div className="text-[10px] font-black uppercase tracking-[0.35em] text-cyan-300/70">Match Recap</div>
+                  <div className="mt-1 text-2xl font-black italic tracking-tight text-white">Battle Conversation</div>
+                </div>
+                <button
+                  onClick={() => setShowMatchRecap(false)}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="max-h-[calc(85vh-88px)] overflow-y-auto px-4 py-5 sm:px-6">
+                <div className="space-y-3">
+                  {matchRecapMessages.length > 0 ? (
+                    matchRecapMessages.map((message) => {
+                      const isMine = message.speaker === "me";
+                      const isAi = message.speaker === "ai";
+                      const isOpponent = message.speaker === "opponent";
+                      const isSystem = message.speaker === "system";
+                      const isTurnMarker = message.kind === "turn";
+                      const alignment = isMine ? "items-end" : isSystem ? "items-center" : "items-start";
+                      const bubbleStyle = isMine
+                        ? "bg-sky-500/20 border-sky-300/30 text-sky-50"
+                        : isAi
+                          ? "bg-emerald-500/15 border-emerald-300/25 text-emerald-50"
+                          : isOpponent
+                            ? "bg-rose-500/15 border-rose-300/25 text-rose-50"
+                            : "bg-white/5 border-white/10 text-white/80";
+                      const speakerLabel = message.label;
+
+                      return (
+                        <div key={message.id} className={cn("flex flex-col", alignment)}>
+                          {isTurnMarker ? (
+                            <div className="mx-auto rounded-full border border-cyan-300/20 bg-cyan-500/10 px-4 py-2 text-[11px] font-black uppercase tracking-[0.18em] text-cyan-100">
+                              {message.text}
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mb-1 px-1 text-[10px] font-black uppercase tracking-[0.16em] text-white/35">
+                                {speakerLabel} · {new Date(message.timestamp).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                              </div>
+                              <div
+                                className={cn(
+                                  "max-w-[85%] rounded-[1.4rem] border px-4 py-3 text-sm leading-relaxed shadow-lg",
+                                  bubbleStyle,
+                                  message.kind === "reason" ? "italic font-medium" : "font-semibold",
+                                  message.kind === "reaction" ? "border-amber-300/30 bg-amber-500/10 text-amber-50" : "",
+                                  message.kind === "thinking" ? "border-emerald-300/20 bg-emerald-500/8 text-emerald-100 opacity-85" : ""
+                                )}
+                              >
+                                {message.text}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-white/60">
+                      No battle messages recorded for this match.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        ) : null}
       </AnimatePresence>
 
       <Toaster richColors position="top-center" theme="dark" />

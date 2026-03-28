@@ -6,12 +6,22 @@ function getCurrentPlayer(state: GameState) {
 }
 
 function getPlayableCards(state: GameState, playerId: string): CardInstance[] {
-  const blockedCardId = state.lastPlayedCardByPlayer?.[playerId];
+  const blockedCardIds = new Set(state.playedCardIdsByPlayer?.[playerId] ?? []);
+  const livingCards = state.arena.filter(
+    (card) => card.ownerId === playerId && card.status !== "tombstone"
+  );
+  const shouldIgnoreLocks = livingCards.length <= 1;
   return state.arena.filter(
     (card) =>
       card.ownerId === playerId &&
       card.status !== "tombstone" &&
-      card.id !== blockedCardId
+      (shouldIgnoreLocks || !blockedCardIds.has(card.id))
+  );
+}
+
+function getDefaultSpecialSourceCard(state: GameState, playerId: string): CardInstance | null {
+  return (
+    state.arena.find((card) => card.ownerId === playerId && card.status !== "tombstone") ?? null
   );
 }
 
@@ -181,6 +191,23 @@ export function getLegalActions(state: GameState, playerId?: string): LegalActio
     return [];
   }
 
+  if (state.turnActionStep === 1) {
+    const specialSourceCard = getDefaultSpecialSourceCard(state, currentPlayer.playerId);
+    if (!specialSourceCard) {
+      return [];
+    }
+
+    const specialActions = getSpecialCardActions(state, specialSourceCard);
+    const skipAction: LegalAction = {
+      actionId: buildActionId(["skip-special", specialSourceCard.id]),
+      type: "SKIP_SPECIAL",
+      cardId: specialSourceCard.id,
+      label: "Passer l'action speciale",
+    };
+
+    return [...specialActions, skipAction];
+  }
+
   const playableCards = getPlayableCards(state, currentPlayer.playerId);
   return playableCards.flatMap((activeCard) => {
     const attackActions = getAttackTargetGroups(state, activeCard).map((targetIds) => ({
@@ -200,8 +227,7 @@ export function getLegalActions(state: GameState, playerId?: string): LegalActio
     };
 
     const moveActions = getMoveActions(state, activeCard);
-    const specialActions = getSpecialCardActions(state, activeCard);
 
-    return [...attackActions, defendAction, ...moveActions, ...specialActions];
+    return [...attackActions, defendAction, ...moveActions];
   });
 }

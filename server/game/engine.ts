@@ -588,15 +588,16 @@ export function initGame(
     matchType,
     phase: 'waiting',
     turnIndex: 0,
+    turnActionStep: 0,
     turnCount: 1,
     currentPlayerCardIndex: 0,
     players: [],
     specialCardsPool: generateSharedSpecialCardsPool(),
     matchRewardsByPlayer: {},
     godLineByPlayer: {},
-    lastPlayedCardByPlayer: {},
+    playedCardIdsByPlayer: {},
     arena: [],
-    timeline: 20
+    timeline: 25
   };
 
   playerIds.forEach(pid => addPlayer(state, pid));
@@ -609,6 +610,72 @@ function findFirstLivingCardIndexForPlayer(state: GameState, playerId: string): 
     (card) => card.ownerId === playerId && card.status !== "tombstone"
   );
   return foundIndex >= 0 ? foundIndex : 0;
+}
+
+function getLivingCardIdsForPlayer(state: GameState, playerId: string): string[] {
+  return state.arena
+    .filter((card) => card.ownerId === playerId && card.status !== "tombstone")
+    .map((card) => card.id);
+}
+
+function normalizePlayedCardsCycleForPlayer(state: GameState, playerId: string): string[] {
+  if (!state.playedCardIdsByPlayer) {
+    state.playedCardIdsByPlayer = {};
+  }
+
+  const livingCardIds = getLivingCardIdsForPlayer(state, playerId);
+  if (livingCardIds.length <= 1) {
+    state.playedCardIdsByPlayer[playerId] = [];
+    return [];
+  }
+
+  const livingCardIdSet = new Set(livingCardIds);
+  const filtered = (state.playedCardIdsByPlayer[playerId] ?? []).filter((cardId) => livingCardIdSet.has(cardId));
+
+  if (filtered.length >= livingCardIds.length) {
+    state.playedCardIdsByPlayer[playerId] = [];
+    return [];
+  }
+
+  state.playedCardIdsByPlayer[playerId] = filtered;
+  return filtered;
+}
+
+function normalizeAllPlayedCardsCycles(state: GameState) {
+  for (const player of state.players) {
+    normalizePlayedCardsCycleForPlayer(state, player.playerId);
+  }
+}
+
+function canPlayCardThisCycle(state: GameState, playerId: string, cardId: string): boolean {
+  const livingCardIds = getLivingCardIdsForPlayer(state, playerId);
+  if (!livingCardIds.includes(cardId)) {
+    return false;
+  }
+  if (livingCardIds.length <= 1) {
+    return true;
+  }
+
+  const playedCardIds = normalizePlayedCardsCycleForPlayer(state, playerId);
+  return !playedCardIds.includes(cardId);
+}
+
+function markCardPlayedThisCycle(state: GameState, playerId: string, cardId: string) {
+  if (!state.playedCardIdsByPlayer) {
+    state.playedCardIdsByPlayer = {};
+  }
+
+  const livingCardIds = getLivingCardIdsForPlayer(state, playerId);
+  if (livingCardIds.length <= 1) {
+    state.playedCardIdsByPlayer[playerId] = [];
+    return;
+  }
+
+  const playedCardIds = normalizePlayedCardsCycleForPlayer(state, playerId);
+  const nextPlayed = playedCardIds.includes(cardId) ? playedCardIds : [...playedCardIds, cardId];
+
+  state.playedCardIdsByPlayer[playerId] =
+    nextPlayed.length >= livingCardIds.length ? [] : nextPlayed;
 }
 
 function findNextLivingPlayerTurnIndex(state: GameState): number {
@@ -802,6 +869,7 @@ export function nextTurn(state: GameState): GameState {
   if (state.winnerId) return state;
 
   state.turnIndex = findNextLivingPlayerTurnIndex(state);
+  state.turnActionStep = 0;
   const currentPlayer = state.players[state.turnIndex];
   const newActiveCard = currentPlayer
     ? state.arena[findFirstLivingCardIndexForPlayer(state, currentPlayer.playerId)]
@@ -809,7 +877,7 @@ export function nextTurn(state: GameState): GameState {
   state.currentPlayerCardIndex = currentPlayer
     ? findFirstLivingCardIndexForPlayer(state, currentPlayer.playerId)
     : 0;
-  state.timeline = 20;
+  state.timeline = 25;
   state.turnCount += 1;
 
   // Decrement effect durations ONLY for the newly active card
@@ -834,6 +902,14 @@ export function processAction(state: GameState, action: Pick<PlayerActionPayload
   const currentPlayer = state.players[state.turnIndex];
   if (!currentPlayer) return state;
 
+  if (state.turnActionStep === 0 && (action.type === "SPECIAL" || action.type === "SKIP_SPECIAL")) {
+    return state;
+  }
+
+  if (state.turnActionStep === 1 && action.type !== "SPECIAL" && action.type !== "SKIP_SPECIAL") {
+    return state;
+  }
+
   const activeCardIndex = state.arena.findIndex((card) => card.id === action.cardId);
   if (activeCardIndex < 0) return state;
 
@@ -842,9 +918,9 @@ export function processAction(state: GameState, action: Pick<PlayerActionPayload
     return state;
   }
 
-  const lastPlayedCardId = state.lastPlayedCardByPlayer?.[currentPlayer.playerId];
-  if (lastPlayedCardId && lastPlayedCardId === activeCard.id) {
-    console.warn(`[ACTION] ${activeCard.id} cannot be replayed on consecutive turns by ${currentPlayer.playerId}.`);
+  const requiresPlayableCardLock = state.turnActionStep === 0;
+  if (requiresPlayableCardLock && !canPlayCardThisCycle(state, currentPlayer.playerId, activeCard.id)) {
+    console.warn(`[ACTION] ${activeCard.id} is locked for ${currentPlayer.playerId} until the current card cycle completes.`);
     return state;
   }
 
@@ -881,23 +957,27 @@ export function processAction(state: GameState, action: Pick<PlayerActionPayload
     actionSuccess = true;
   } else if (action.type === 'SPECIAL' && action.specialCardId) {
     actionSuccess = processSpecialAction(state, action.specialCardId, action.targetIds);
+  } else if (action.type === 'SKIP_SPECIAL' && state.turnActionStep === 1) {
+    state.lastAction = undefined;
+    actionSuccess = true;
   }
 
   if (actionSuccess) {
-    if (!state.lastPlayedCardByPlayer) {
-      state.lastPlayedCardByPlayer = {};
+    if (state.turnActionStep === 0) {
+      markCardPlayedThisCycle(state, currentPlayer.playerId, activeCard.id);
     }
-    state.lastPlayedCardByPlayer[currentPlayer.playerId] = activeCard.id;
 
     evaluateGodLines(state);
-    if (action.type === 'ATTACK' || action.type === 'DEFEND') {
-      rotateSharedSpecialCardsPool(state);
-    }
     // Vérifier si la partie est finie
     checkWinCondition(state);
+    normalizeAllPlayedCardsCycles(state);
 
     if (!state.winnerId) {
-      nextTurn(state);
+      if (state.turnActionStep === 0) {
+        state.turnActionStep = 1;
+      } else {
+        nextTurn(state);
+      }
     }
   }
 

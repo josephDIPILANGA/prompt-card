@@ -52,6 +52,37 @@ function getVisibleEnemyAttackCeiling(payload: AiTurnPayload): number {
     .reduce((max, card) => Math.max(max, card.attack ?? 0), 0);
 }
 
+function getLifeRatio(card: AiTurnCardSnapshot | null): number {
+  if (!card || card.currentLife === null || card.maxLife === null || card.maxLife <= 0) {
+    return 1;
+  }
+  return Math.max(0, Math.min(1, card.currentLife / card.maxLife));
+}
+
+function isThreatenedByVisibleEnemy(payload: AiTurnPayload, card: AiTurnCardSnapshot | null): boolean {
+  if (!card || card.currentLife === null) return false;
+  return card.currentLife <= getVisibleEnemyAttackCeiling(payload);
+}
+
+function getThreatenedAllies(payload: AiTurnPayload): AiTurnCardSnapshot[] {
+  return payload.arena.filter(
+    (card) =>
+      card.ownerId === payload.activePlayerId &&
+      card.status !== "tombstone" &&
+      card.currentLife !== null &&
+      isThreatenedByVisibleEnemy(payload, card)
+  );
+}
+
+function getWeakAllies(payload: AiTurnPayload): AiTurnCardSnapshot[] {
+  return payload.arena.filter(
+    (card) =>
+      card.ownerId === payload.activePlayerId &&
+      card.status !== "tombstone" &&
+      getLifeRatio(card) <= 0.45
+  );
+}
+
 function getLivingRunLength(arena: AiTurnPayload["arena"], playerId: string): number {
   const total = arena.length;
   if (total === 0) return 0;
@@ -207,37 +238,92 @@ function scoreSpecialAction(payload: AiTurnPayload, action: LegalAction): { scor
   const actorProfile = CARD_TACTICAL_PROFILES[actor?.type ?? "UNKNOWN"] ?? CARD_TACTICAL_PROFILES.UNKNOWN;
   const primaryTarget = getCardById(payload, action.targetIds?.[0]);
   const enemyAttackCeiling = getVisibleEnemyAttackCeiling(payload);
+  const threatenedAllies = getThreatenedAllies(payload);
+  const weakAllies = getWeakAllies(payload);
+  const myPressureState =
+    payload.me && payload.opponents.length > 0
+      ? payload.me.livingCards <= Math.max(...payload.opponents.map((opponent) => opponent.livingCards))
+      : false;
+  const targetThreatScore = getThreatScore(primaryTarget);
+  const targetLifeRatio = getLifeRatio(primaryTarget);
 
   switch (action.specialCardName) {
     case "Phoenix":
       return {
-        score: primaryTarget ? 320 + (getThreatScore(primaryTarget) * 2) : 260,
-        reason: "Phoenix remet une piece en jeu",
+        score:
+          primaryTarget
+            ? 420 +
+              (targetThreatScore * 4) +
+              ((primaryTarget.level ?? 0) * 18) +
+              (payload.me ? Math.max(0, 5 - payload.me.livingCards) * 40 : 0)
+            : 280,
+        reason:
+          primaryTarget && targetThreatScore > 0
+            ? `Phoenix restores ${primaryTarget.type} as a major threat`
+            : "Phoenix brings back a fallen ally",
       };
     case "Immunité":
       return {
-        score: primaryTarget && (primaryTarget.currentLife ?? 0) <= enemyAttackCeiling ? 300 : 230,
-        reason: "Immunite protege une cible fragile",
+        score:
+          primaryTarget
+            ? 190 +
+              (isThreatenedByVisibleEnemy(payload, primaryTarget) ? 260 : 0) +
+              ((1 - targetLifeRatio) * 180) +
+              (targetThreatScore * 2.4) +
+              (payload.tacticalState.myLongestLine >= 4 ? 90 : 0)
+            : 160,
+        reason:
+          primaryTarget && isThreatenedByVisibleEnemy(payload, primaryTarget)
+            ? `Immunity protects ${primaryTarget.type} from a likely takedown`
+            : "Immunity secures an important ally",
       };
     case "Potion Plus":
       return {
-        score: 240 + (payload.me ? (5 - payload.me.livingCards) * 10 : 0),
-        reason: "Potion Plus stabilise toute l'equipe",
+        score:
+          180 +
+          (threatenedAllies.length * 95) +
+          (weakAllies.length * 70) +
+          (payload.me ? Math.max(0, 5 - payload.me.livingCards) * 28 : 0) +
+          (myPressureState ? 70 : 0),
+        reason:
+          threatenedAllies.length >= 2 || weakAllies.length >= 2
+            ? "Potion Plus stabilizes the whole team under pressure"
+            : "Potion Plus improves team survival",
       };
     case "Potion":
       return {
-        score: primaryTarget && (primaryTarget.currentLife ?? 0) <= enemyAttackCeiling ? 250 * actorProfile.survivalBias : 170,
-        reason: "Potion sauve une unite blessee",
+        score:
+          primaryTarget
+            ? (150 * actorProfile.survivalBias) +
+              (isThreatenedByVisibleEnemy(payload, primaryTarget) ? 220 : 0) +
+              ((1 - targetLifeRatio) * 210) +
+              (targetThreatScore * 2.1)
+            : 130,
+        reason:
+          primaryTarget && getLifeRatio(primaryTarget) < 0.4
+            ? `Potion keeps ${primaryTarget.type} alive`
+            : "Potion restores a weakened ally",
       };
     case "Changement de place":
       return {
-        score: 160,
-        reason: "swap tactique potentiel",
+        score:
+          120 +
+          (payload.tacticalState.myLongestLine >= 4 ? 90 : 0) +
+          (payload.tacticalState.opponentLongestLine >= 4 ? 110 : 0) +
+          (myPressureState ? 60 : 0),
+        reason: "Swap can improve positioning or break a dangerous setup",
       };
     case "Mélange (Chaos)":
       return {
-        score: payload.tacticalState.opponentLongestLine >= 4 ? 260 : 120,
-        reason: "Chaos casse une structure adverse",
+        score:
+          90 +
+          (payload.tacticalState.opponentLongestLine >= 4 ? 260 : 0) +
+          (payload.tacticalState.opponentLongestLine >= payload.tacticalState.myLongestLine + 2 ? 120 : 0) +
+          (myPressureState ? 80 : 0),
+        reason:
+          payload.tacticalState.opponentLongestLine >= 4
+            ? "Chaos breaks the opponent line before it snowballs"
+            : "Chaos reshuffles a bad board state",
       };
     default:
       return { score: 100, reason: "speciale generique" };
@@ -245,6 +331,12 @@ function scoreSpecialAction(payload: AiTurnPayload, action: LegalAction): { scor
 }
 
 function scoreAction(payload: AiTurnPayload, action: LegalAction): { score: number; reason: string } {
+  if (action.type === "SKIP_SPECIAL") {
+    return {
+      score: payload.tacticalState.opponentLongestLine >= 4 ? 40 : 120,
+      reason: "skip special when no tactical special is clearly worth it",
+    };
+  }
   if (action.type === "ATTACK") {
     return scoreAttackAction(payload, action);
   }
@@ -275,6 +367,42 @@ export interface AiDecisionResponse {
   reason: string;
 }
 
+function normalizeDelimitedTokens(value: string): string[] {
+  return value
+    .split(/[,:]/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+}
+
+function resolveChosenActionId(
+  legalActions: LegalAction[],
+  chosenActionId: string | null
+): string | null {
+  if (!chosenActionId) {
+    return null;
+  }
+
+  const directMatch = legalActions.find((action) => action.actionId === chosenActionId);
+  if (directMatch) {
+    return directMatch.actionId;
+  }
+
+  const normalizedCandidate = normalizeDelimitedTokens(chosenActionId);
+  if (normalizedCandidate.length === 0) {
+    return null;
+  }
+
+  const canonicalMatch = legalActions.find((action) => {
+    const normalizedAction = normalizeDelimitedTokens(action.actionId);
+    if (normalizedAction.length !== normalizedCandidate.length) {
+      return false;
+    }
+    return normalizedAction.every((token, index) => token === normalizedCandidate[index]);
+  });
+
+  return canonicalMatch?.actionId ?? null;
+}
+
 export function buildAiTurnPayload(state: GameState, playerId: string): AiTurnPayload {
   const legalActions = getLegalActions(state, playerId);
   return serializeGameStateForAi(state, playerId, legalActions);
@@ -297,6 +425,13 @@ function chooseLocalDecision(payload: AiTurnPayload): AiDecisionResponse {
   };
 }
 
+export function chooseLocalAiTurn(state: GameState, playerId: string): AiTurnResolution {
+  const payload = buildAiTurnPayload(state, playerId);
+  const decision = chooseLocalDecision(payload);
+  const action = resolveAiDecision(payload, decision);
+  return { payload, decision, action };
+}
+
 function buildOpenAiSystemPrompt(): string {
   return [
     "You are the tactical controller for an AI opponent in a turn-based card battle.",
@@ -305,6 +440,7 @@ function buildOpenAiSystemPrompt(): string {
     "Understand card identities: GOD is a swing card, DRAGON is strongest when it hits multiple targets, GUERRIER should snipe the most coherent visible target, MONSTRE trades well, CUTIE is low damage but high survival/support value.",
     "Use survival logic: if a valuable card risks dying next turn, protecting or repositioning it can be stronger than attacking.",
     "Use board logic: if a move or defense helps build or preserve a line of 5 allied living cards, value it highly. If the opponent is close to a line of 5, disrupt that plan.",
+    "Turns now have two phases: first a main action, then an optional special action. If no visible special card improves your position, survival, or win chance, choose SKIP_SPECIAL.",
     "Prioritize kills, high-threat visible enemies, and coherent setup over random damage.",
     "Never invent a rule, target, card, or action.",
     "Return only compact JSON with this shape:",
@@ -378,15 +514,17 @@ async function requestOpenAiDecision(payload: AiTurnPayload): Promise<AiDecision
 export async function chooseAiDecision(payload: AiTurnPayload): Promise<AiDecisionResponse> {
   try {
     const openAiDecision = await requestOpenAiDecision(payload);
-    const isKnownAction =
-      openAiDecision.chosenActionId === null ||
-      payload.legalActions.some((action) => action.actionId === openAiDecision.chosenActionId);
+    const resolvedActionId = resolveChosenActionId(payload.legalActions, openAiDecision.chosenActionId);
+    const isKnownAction = openAiDecision.chosenActionId === null || resolvedActionId !== null;
 
     if (!isKnownAction) {
       throw new Error(`Unknown actionId returned by OpenAI: ${openAiDecision.chosenActionId}`);
     }
 
-    return openAiDecision;
+    return {
+      ...openAiDecision,
+      chosenActionId: resolvedActionId,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown AI provider error.";
     const fallback = chooseLocalDecision(payload);
@@ -401,11 +539,12 @@ export function resolveAiDecision(
   payload: AiTurnPayload,
   decision: AiDecisionResponse
 ): LegalAction | null {
-  if (!decision.chosenActionId) {
+  const resolvedActionId = resolveChosenActionId(payload.legalActions, decision.chosenActionId);
+  if (!resolvedActionId) {
     return null;
   }
 
-  return payload.legalActions.find((action) => action.actionId === decision.chosenActionId) ?? null;
+  return payload.legalActions.find((action) => action.actionId === resolvedActionId) ?? null;
 }
 
 export interface AiTurnResolution {

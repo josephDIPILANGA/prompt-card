@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getRecoveryPercent, isChampionRecovered } from "@/lib/champion-recovery";
 
+const AI_PROFILE_CATEGORY = "AI_PROFILE";
+
 function hasMissingRecoveryColumns(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return message.toLowerCase().includes("does not exist");
@@ -12,6 +14,9 @@ export async function GET() {
     const now = new Date();
     try {
       const champions = await prisma.champion.findMany({
+        where: {
+          category: { not: AI_PROFILE_CATEGORY },
+        },
         include: { archetype: true },
         orderBy: { createdAt: "desc" },
         take: 120,
@@ -33,6 +38,9 @@ export async function GET() {
     } catch (error) {
       if (!hasMissingRecoveryColumns(error)) throw error;
       const champions = await prisma.champion.findMany({
+        where: {
+          category: { not: AI_PROFILE_CATEGORY },
+        },
         include: { archetype: true },
         orderBy: { createdAt: "desc" },
         take: 120,

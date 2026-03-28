@@ -7,13 +7,15 @@ import {
   nextTurn,
   filterGameStateForPlayer,
 } from "../game/engine";
-import { chooseAiTurn, toPlayerActionPayload } from "../game/aiController";
+import { chooseAiTurn, chooseLocalAiTurn, toPlayerActionPayload } from "../game/aiController";
 import { GameState, JoinGamePayload, LobbyRoomSummary } from "../../shared/types";
 import { AssetSource, AssetType, ChampionOrigin, GameRoomStatus } from "../../app/generated/prisma";
 import { prisma } from "../../lib/prisma";
 import { applyChampionXp } from "../../lib/champion-progression";
 import { computeRecoveryDurationSec } from "../../lib/champion-recovery";
+import { getPendingUpgradeTier, getUpgradeLevelForTier } from "../../lib/champion-upgrade";
 import { Prisma } from "../../app/generated/prisma";
+import { buildScaledAiDeckForMatch, ensureUserHasAiChampions } from "../../lib/ai-profile";
 
 const MIN_PLAYERS_TO_START = 2;
 const MAX_PLAYERS = 10;
@@ -23,6 +25,7 @@ const ROOM_TTL_HOURS = 24;
 const AI_PLAYER_ID = "player_ai_chatgpt";
 const AI_PLAYER_AVATAR = "/arbitre/ChatGPT Image 4 mars 2026 à 14_18_15.png";
 const AI_PLAYER_NAME = "ChatGPT";
+const AI_DECISION_TIMEOUT_MS = 45_000;
 
 function clampMaxPlayers(value?: number): number {
   if (!value || Number.isNaN(value)) return MIN_PLAYERS_TO_START;
@@ -56,12 +59,26 @@ function shouldIncludeAi(payload: Pick<JoinGamePayload, "includeAi" | "matchType
   return Boolean(payload.includeAi) || payload.matchType === "VS_AI";
 }
 
-function ensureAiOpponent(state: GameState): GameState {
+async function ensureAiOpponent(
+  state: GameState,
+  aiOwnerUserId: string | null,
+  humanDeck?: JoinGamePayload["selectedChampions"]
+): Promise<GameState> {
   if (state.players.some((player) => player.playerId === AI_PLAYER_ID)) {
     return state;
   }
 
-  return addPlayer(state, AI_PLAYER_ID, undefined, {
+  let aiDeck = undefined;
+  if (aiOwnerUserId) {
+    try {
+      const { champions } = await ensureUserHasAiChampions(prisma, aiOwnerUserId);
+      aiDeck = buildScaledAiDeckForMatch(champions, humanDeck ?? []);
+    } catch (error) {
+      console.error("[AI_PROFILE] Failed to prepare persisted AI deck, falling back to random AI deck.", error);
+    }
+  }
+
+  return addPlayer(state, AI_PLAYER_ID, aiDeck, {
     controller: "AI",
     displayName: AI_PLAYER_NAME,
     avatar: AI_PLAYER_AVATAR,
@@ -198,23 +215,16 @@ function buildKillRewardGrantFromAction(state: GameState): AssetGrant | null {
   if (!killedTargets.length) return null;
 
   let gold = 0;
-  let essence = 0;
   for (const target of killedTargets) {
     const rarityGold = KILL_GOLD_BY_RARITY[target.rarity] ?? 3;
     const levelBonus = Math.max(0, Math.floor((target.level ?? 0) * 0.5));
     gold += rarityGold + levelBonus;
-    if (target.rarity === "RARE" || target.rarity === "ULTRA_RARE") {
-      essence += 1;
-    }
-    if (target.rarity === "ULTRA_RARE") {
-      essence += 1;
-    }
   }
   if (killedTargets.length >= 2) {
     gold += (killedTargets.length - 1) * 3;
   }
   if (killedTargets.length >= 3) {
-    essence += 1;
+    gold += 20;
   }
 
   return {
@@ -223,7 +233,6 @@ function buildKillRewardGrantFromAction(state: GameState): AssetGrant | null {
     matchId: state.gameId,
     rewards: {
       [AssetType.GOLD]: gold,
-      [AssetType.ESSENCE]: essence,
     },
   };
 }
@@ -234,38 +243,31 @@ function buildWinnerRewardGrant(state: GameState): AssetGrant | null {
   if (!winnerUserId) return null;
 
   const turnBonus = Math.max(0, Math.floor((state.turnCount ?? 0) / 8));
-  const playerCountBonus = state.maxPlayers >= 4 ? 1 : 0;
+  const playerCountBonus = state.maxPlayers >= 4 ? 40 : 0;
   return {
     userId: winnerUserId,
     source: AssetSource.MATCH_WIN,
     matchId: state.gameId,
     rewards: {
-      [AssetType.GOLD]: 25 + turnBonus,
-      [AssetType.ESSENCE]: 1 + playerCountBonus,
-      [AssetType.DIAMOND]: 1,
+      [AssetType.GOLD]: 220 + (turnBonus * 4) + playerCountBonus,
     },
   };
 }
 
 async function fetchOpenLobbyRoomsFromDb(): Promise<LobbyRoomSummary[]> {
   const cutoff = new Date(Date.now() - ROOM_TTL_HOURS * 60 * 60 * 1000);
-  await prisma.gameRoom.deleteMany({
-    where: {
-      createdAt: { lt: cutoff },
-      OR: [
-        { status: GameRoomStatus.CLOSED },
-        { status: GameRoomStatus.WAITING, currentPlayers: 0 },
-      ],
-    },
-  });
 
   const rooms = await prisma.gameRoom.findMany({
-    where: { status: GameRoomStatus.WAITING },
+    where: {
+      status: GameRoomStatus.WAITING,
+      OR: [{ createdAt: { gte: cutoff } }, { currentPlayers: { gt: 0 } }],
+    },
     orderBy: [{ currentPlayers: "desc" }, { createdAt: "asc" }],
     select: {
       code: true,
       maxPlayers: true,
       currentPlayers: true,
+      includeAi: true,
       status: true,
       createdAt: true,
     },
@@ -278,7 +280,7 @@ async function fetchOpenLobbyRoomsFromDb(): Promise<LobbyRoomSummary[]> {
       gameId: room.code,
       maxPlayers: room.maxPlayers,
       currentPlayers: room.currentPlayers,
-      includeAi: false,
+      includeAi: room.includeAi,
       phase: room.status === GameRoomStatus.WAITING ? "waiting" : "action",
       createdAt: room.createdAt.getTime(),
     }));
@@ -319,10 +321,23 @@ async function emitLobbyRooms(io: Server, socket?: Socket) {
   }
 }
 
-async function ensureRoomRecord(gameId: string, maxPlayers: number, createdById?: string | null) {
+async function ensureRoomRecord(
+  gameId: string,
+  maxPlayers: number,
+  createdById?: string | null,
+  options?: { includeAi?: boolean; aiOwnerUserId?: string | null }
+) {
   const existing = await prisma.gameRoom.findUnique({
     where: { code: gameId },
-    select: { id: true, code: true, maxPlayers: true, status: true },
+    select: {
+      id: true,
+      code: true,
+      maxPlayers: true,
+      status: true,
+      includeAi: true,
+      aiOwnerUserId: true,
+      createdById: true,
+    },
   });
   if (existing) return existing;
 
@@ -333,8 +348,18 @@ async function ensureRoomRecord(gameId: string, maxPlayers: number, createdById?
       currentPlayers: 0,
       status: GameRoomStatus.WAITING,
       createdById: createdById ?? null,
+      includeAi: Boolean(options?.includeAi),
+      aiOwnerUserId: options?.includeAi ? (options?.aiOwnerUserId ?? createdById ?? null) : null,
     },
-    select: { id: true, code: true, maxPlayers: true, status: true },
+    select: {
+      id: true,
+      code: true,
+      maxPlayers: true,
+      status: true,
+      includeAi: true,
+      aiOwnerUserId: true,
+      createdById: true,
+    },
   });
 }
 
@@ -453,6 +478,10 @@ async function persistChampionXpFromLastAction(state: GameState): Promise<
     kills?: number;
     appearanceUnlocked?: boolean;
     appearancePromptUnlockedAt?: Date | null;
+    resolvedUpgradeTier?: number;
+    pendingUpgradeTier?: number | null;
+    pendingUpgradeLevel?: number | null;
+    isPlayable?: boolean;
   }> = [];
   let supportsExtendedProgressionColumns = true;
 
@@ -469,6 +498,10 @@ async function persistChampionXpFromLastAction(state: GameState): Promise<
         kills: true,
         appearanceUnlocked: true,
         appearancePromptUnlockedAt: true,
+        resolvedUpgradeTier: true,
+        pendingUpgradeTier: true,
+        pendingUpgradeLevel: true,
+        isPlayable: true,
       },
     });
   } catch (error) {
@@ -508,6 +541,11 @@ async function persistChampionXpFromLastAction(state: GameState): Promise<
         !champion.appearancePromptUnlockedAt;
       const shouldDetachFromTemplate =
         champion.origin === ChampionOrigin.TEMPLATE && progression.level >= 2;
+      const nextPendingUpgradeTier = getPendingUpgradeTier({
+        level: progression.level,
+        resolvedUpgradeTier: champion.resolvedUpgradeTier ?? 0,
+        pendingUpgradeTier: champion.pendingUpgradeTier ?? null,
+      });
       const fullUpdateData = {
         level: progression.level,
         xp: progression.xp,
@@ -521,6 +559,12 @@ async function persistChampionXpFromLastAction(state: GameState): Promise<
         ...(shouldSetUnlockDate
           ? { appearancePromptUnlockedAt: new Date() }
           : {}),
+        pendingUpgradeTier: nextPendingUpgradeTier,
+        pendingUpgradeLevel:
+          nextPendingUpgradeTier && nextPendingUpgradeTier !== (champion.pendingUpgradeTier ?? null)
+            ? getUpgradeLevelForTier(nextPendingUpgradeTier)
+            : champion.pendingUpgradeLevel ?? null,
+        isPlayable: nextPendingUpgradeTier ? false : true,
       };
       const legacyUpdateData = {
         level: progression.level,
@@ -701,6 +745,32 @@ function setAiState(
   };
 }
 
+async function chooseAiTurnWithTimeout(state: GameState, playerId: string) {
+  let timeoutHandle: NodeJS.Timeout | null = null;
+
+  try {
+    return await Promise.race([
+      chooseAiTurn(state, playerId),
+      new Promise<Awaited<ReturnType<typeof chooseAiTurn>>>((resolve) => {
+        timeoutHandle = setTimeout(() => {
+          const fallback = chooseLocalAiTurn(state, playerId);
+          resolve({
+            ...fallback,
+            decision: {
+              ...fallback.decision,
+              reason: `${fallback.decision.reason} Timeout safeguard: OpenAI exceeded ${AI_DECISION_TIMEOUT_MS}ms.`,
+            },
+          });
+        }, AI_DECISION_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+    }
+  }
+}
+
 async function runAiTurns(io: Server, gameId: string): Promise<void> {
   const maxConsecutiveAiTurns = 20;
 
@@ -718,7 +788,7 @@ async function runAiTurns(io: Server, gameId: string): Promise<void> {
     setAiState(state, activePlayer.playerId, "thinking", "Analyse tactique en cours...");
     await syncAndBroadcastState(io, gameId, state);
 
-    const resolution = await chooseAiTurn(state, activePlayer.playerId);
+    const resolution = await chooseAiTurnWithTimeout(state, activePlayer.playerId);
     const chosenAction = resolution.action;
     setAiState(state, activePlayer.playerId, "idle", resolution.decision.reason);
     await syncAndBroadcastState(io, gameId, state);
@@ -763,6 +833,15 @@ function startOrResetTimer(io: Server, gameId: string) {
       return;
     }
 
+    const activePlayer = state.players[state.turnIndex];
+    if (activePlayer?.controller === "AI") {
+      if (state.timeline !== 25) {
+        state.timeline = 25;
+        broadcastGameState(io, gameId, state);
+      }
+      return;
+    }
+
     state.timeline -= 1;
 
     if (state.timeline <= 0) {
@@ -800,7 +879,10 @@ export function registerGameHandlers(io: Server, socket: Socket) {
         }
 
         const requestedMaxPlayers = clampMaxPlayers(payload?.maxPlayers);
-        const room = await ensureRoomRecord(activeGameId, requestedMaxPlayers, payload?.createdById ?? null);
+        const room = await ensureRoomRecord(activeGameId, requestedMaxPlayers, payload?.createdById ?? null, {
+          includeAi: false,
+          aiOwnerUserId: null,
+        });
         if (room.status === GameRoomStatus.IN_PROGRESS) {
           if (typeof ack === "function") ack({ ok: false, error: "Room already in progress." });
           return;
@@ -820,12 +902,18 @@ export function registerGameHandlers(io: Server, socket: Socket) {
       const activeGameId = normalizeRoomCode(gameId) || DEFAULT_GAME_ID;
       const requestedMaxPlayers = clampMaxPlayers(maxPlayers);
       const wantsAi = shouldIncludeAi({ includeAi, matchType });
-      const requestedMatchType = wantsAi ? "VS_AI" : "PVP";
+      const creatorUserId = inferUserIdFromPlayerId(playerId);
 
       let state = localGames.get(activeGameId);
+      const roomRecord = await ensureRoomRecord(activeGameId, requestedMaxPlayers, creatorUserId, {
+        includeAi: wantsAi,
+        aiOwnerUserId: wantsAi ? creatorUserId : null,
+      });
+      const roomIncludesAi = roomRecord.includeAi;
+      const roomAiOwnerUserId = roomRecord.aiOwnerUserId ?? roomRecord.createdById ?? null;
+      const requestedMatchType = roomIncludesAi ? "VS_AI" : "PVP";
 
       if (!state) {
-        const roomRecord = await ensureRoomRecord(activeGameId, requestedMaxPlayers, inferUserIdFromPlayerId(playerId));
         if (roomRecord.status === GameRoomStatus.IN_PROGRESS) {
           socket.emit("join_error", { message: "Room is already in progress." });
           return;
@@ -833,7 +921,7 @@ export function registerGameHandlers(io: Server, socket: Socket) {
         state = initGame(activeGameId, [], roomRecord.maxPlayers, requestedMatchType);
         state = addPlayer(state, playerId, selectedChampions);
         if (state.matchType === "VS_AI") {
-          state = ensureAiOpponent(state);
+          state = await ensureAiOpponent(state, roomAiOwnerUserId, selectedChampions);
         }
       } else {
         if (requestedMatchType === "VS_AI" && state.matchType !== "VS_AI") {
@@ -847,7 +935,7 @@ export function registerGameHandlers(io: Server, socket: Socket) {
         }
         state = addPlayer(state, playerId, selectedChampions);
         if (state.matchType === "VS_AI") {
-          state = ensureAiOpponent(state);
+          state = await ensureAiOpponent(state, roomAiOwnerUserId, selectedChampions);
         }
       }
 

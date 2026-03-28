@@ -56,14 +56,6 @@ export async function GET(_request: NextRequest) {
         label: REWARD_ASSET_LABELS.GOLD,
         image: "/reward/gold.png",
       },
-      ESSENCE: {
-        label: REWARD_ASSET_LABELS.ESSENCE,
-        image: "/reward/silver.png",
-      },
-      DIAMOND: {
-        label: REWARD_ASSET_LABELS.DIAMOND,
-        image: "/reward/blue_diamond.png",
-      },
     };
 
     return NextResponse.json(

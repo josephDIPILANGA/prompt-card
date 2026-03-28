@@ -128,6 +128,107 @@ export default function HomePage() {
         </motion.div>
       </section>
 
+      {/* AI OPPONENT SECTION */}
+      <section className="py-24 px-6 relative overflow-hidden border-t border-[#5AA3CB]/10 bg-gradient-to-b from-[#04070c] to-black">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_30%,rgba(90,163,203,0.12),transparent_32%),radial-gradient(circle_at_80%_70%,rgba(56,189,248,0.08),transparent_30%)]" />
+        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-14 items-center relative z-10">
+          <div className="space-y-7">
+            <div className="inline-flex items-center gap-3 rounded-none border border-[#5AA3CB]/30 bg-[#5AA3CB]/10 px-4 py-1 text-[10px] uppercase tracking-[0.32em] text-[#5AA3CB] font-mono">
+              <RefreshCw size={12} />
+              AI Opponent Online
+            </div>
+
+            <h2 className="text-4xl md:text-6xl font-black italic uppercase leading-[0.92] tracking-tighter">
+              FACE A <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-[#5AA3CB] to-blue-600">SMARTER RIVAL</span>
+            </h2>
+
+            <p className="max-w-xl text-gray-400 text-base md:text-lg leading-relaxed">
+              Enter the arena against artificial intelligence. Players can now fight AI-controlled opponents that attack,
+              defend, reposition, use special cards, and adapt to the board in real time.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4">
+                <div className="text-[10px] font-mono uppercase tracking-[0.24em] text-[#5AA3CB] mb-2">Reactive</div>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  The AI targets visible threats and reacts to the board state instead of playing random turns.
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4">
+                <div className="text-[10px] font-mono uppercase tracking-[0.24em] text-[#5AA3CB] mb-2">Strategic</div>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  It can chain main actions with special cards to survive longer and push for the win.
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4">
+                <div className="text-[10px] font-mono uppercase tracking-[0.24em] text-[#5AA3CB] mb-2">Personal</div>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  Some rooms can feature the room creator&apos;s own AI deck, making each encounter feel different.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center gap-5 pt-2">
+              <Link href="/arena/lobby">
+                <button className="bg-[#5AA3CB] cursor-pointer hover:bg-[#4a8eb3] text-black font-black italic px-8 h-14 text-lg rounded-none [clip-path:polygon(0_0,100%_0,100%_70%,85%_100%,0_100%)] inline-flex items-center">
+                  CHALLENGE AI <ArrowRight className="ml-2" size={18} />
+                </button>
+              </Link>
+              <div className="text-[10px] font-mono uppercase tracking-[0.22em] text-gray-500">
+                Join a room and see how long your champions can hold the grid.
+              </div>
+            </div>
+          </div>
+
+          <div className="relative min-h-[420px] flex items-center justify-center">
+            <div className="absolute inset-8 rounded-[32px] border border-[#5AA3CB]/20 bg-[#07111a]/70 backdrop-blur-sm" />
+            <div className="absolute top-12 left-8 rounded-full border border-[#5AA3CB]/20 bg-[#5AA3CB]/10 px-3 py-2 text-[10px] font-mono uppercase tracking-[0.22em] text-[#5AA3CB]">
+              AI Reads The Board
+            </div>
+            <div className="absolute bottom-14 right-8 rounded-full border border-[#5AA3CB]/20 bg-[#5AA3CB]/10 px-3 py-2 text-[10px] font-mono uppercase tracking-[0.22em] text-[#5AA3CB]">
+              Special Cards Enabled
+            </div>
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, rotate: -5 }}
+              whileInView={{ opacity: 1, scale: 1, rotate: 0 }}
+              transition={{ duration: 0.7 }}
+              className="relative z-10 w-[280px] sm:w-[340px] aspect-[4/5]"
+            >
+              <div className="absolute -inset-6 bg-[#5AA3CB]/10 blur-3xl rounded-full" />
+              <div className="relative h-full w-full overflow-hidden rounded-[28px] border border-[#5AA3CB]/35 bg-black/80 shadow-[0_0_40px_rgba(90,163,203,0.18)]">
+                <div className="absolute inset-x-0 top-0 h-12 border-b border-white/10 bg-white/[0.03] flex items-center justify-between px-4">
+                  <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#5AA3CB]">Arena Feed</span>
+                  <span className="text-[10px] font-mono uppercase tracking-[0.18em] text-white/55">Live Tactics</span>
+                </div>
+
+                <div className="absolute inset-x-0 top-12 bottom-0 p-4 flex flex-col justify-center gap-3">
+                  <div className="ml-auto max-w-[82%] rounded-2xl rounded-br-sm border border-white/10 bg-white/[0.05] px-4 py-3">
+                    <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-white/45 mb-1">You</div>
+                    <div className="text-sm text-white">DRAGON strike</div>
+                  </div>
+
+                  <div className="max-w-[86%] rounded-2xl rounded-bl-sm border border-[#5AA3CB]/30 bg-[#5AA3CB]/10 px-4 py-3">
+                    <div className="mb-1 flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-[#5AA3CB]">
+                      <Gamepad2 size={12} />
+                      ChatGPT
+                    </div>
+                    <div className="text-sm text-white leading-relaxed">
+                      Attacking the DRAGON reduces the highest visible threat and keeps control of the arena.
+                    </div>
+                  </div>
+
+                  <div className="max-w-[86%] rounded-2xl rounded-bl-sm border border-[#5AA3CB]/20 bg-white/[0.03] px-4 py-3">
+                    <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#5AA3CB] mb-1">Opponent</div>
+                    <div className="text-sm text-white">GOD strike + Potion</div>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
       {/* FEATURES SECTION */}
       <section className="py-24 bg-white/[0.06] border-y border-white/5 relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-3 gap-12">

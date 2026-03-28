@@ -8,9 +8,9 @@ import { AssetSource, AssetType, ChampionType } from "@/app/generated/prisma";
 import { ensureUserHasStarterChampions, isStarterSchemaMissingError } from "@/lib/champion-starters";
 
 const STARTER_ASSETS: Record<AssetType, number> = {
-  GOLD: 120,
-  ESSENCE: 2,
-  DIAMOND: 1,
+  GOLD: 1200,
+  ESSENCE: 0,
+  DIAMOND: 0,
 };
 
 const FREE_CRAFT_TYPES: ChampionType[] = ["CUTIE", "GUERRIER", "MONSTRE", "DRAGON", "GOD"];

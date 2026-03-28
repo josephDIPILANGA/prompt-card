@@ -15,9 +15,9 @@ type RewardPack = { kind: "REWARD_PACK"; id: PackId; label: string; description:
 type AiCreditPack = { kind: "AI_CREDIT_PACK"; id: PackId; label: string; description: string; priceCents: number; currency: "eur"; aiCredits: number };
 type DisplayPack = RewardPack | AiCreditPack;
 
-const ASSET_IMAGE_BY_TYPE: Record<RewardAssetType, string> = { GOLD: "/reward/gold.png", ESSENCE: "/reward/silver.png", DIAMOND: "/reward/blue_diamond.png" };
+const ASSET_IMAGE_BY_TYPE: Record<RewardAssetType, string> = { GOLD: "/reward/gold.png", ESSENCE: "/reward/gold.png", DIAMOND: "/reward/gold.png" };
 const PACK_ART_BY_ID: Record<PackId, string> = { STARTER: "/reward/bronze.png", PRO: "/reward/trophy-gold.png", ELITE: "/reward/white_diamond.png" };
-const AI_CREDIT_ART_BY_ID: Record<PackId, string> = { STARTER: "/reward/bronze.png", PRO: "/reward/silver.png", ELITE: "/reward/gold.png" };
+const AI_CREDIT_ART_BY_ID: Record<PackId, string> = { STARTER: "/reward/bronze.png", PRO: "/reward/gold.png", ELITE: "/reward/trophy-gold.png" };
 
 function formatPrice(priceCents: number, currency: string) {
   return new Intl.NumberFormat("fr-FR", { style: "currency", currency: currency.toUpperCase() }).format(priceCents / 100);
@@ -89,7 +89,9 @@ const PackCard = ({
              <span className="text-lg font-bold text-white">+{pack.aiCredits}</span>
           </div>
         ) : (
-          Object.entries(pack.assets).map(([key, val]) => (
+          Object.entries(pack.assets)
+            .filter(([, val]) => Number(val) > 0)
+            .map(([key, val]) => (
             <div key={key} className="flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/5">
               <div className="flex items-center gap-2 text-xs text-slate-300">
                 <div className="w-6 h-6 relative">

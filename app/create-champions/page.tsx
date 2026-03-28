@@ -93,6 +93,29 @@ type HistoryEntry = {
     animationQuality?: ChampionAnimationQuality;
 };
 
+function getHistoryEntryFingerprint(entry: Pick<HistoryEntry, "dbId" | "imageStates" | "isSource">): string {
+    if (entry.dbId) {
+        return `db:${entry.dbId}`;
+    }
+    return `${entry.isSource ? "source" : "history"}:${entry.imageStates.idle}|${getPrimaryAttackFrame(entry.imageStates) ?? ""}|${entry.imageStates.injured}`;
+}
+
+function dedupeHistoryEntries(entries: HistoryEntry[]): HistoryEntry[] {
+    const seen = new Set<string>();
+    const deduped: HistoryEntry[] = [];
+
+    for (const entry of entries) {
+        const fingerprint = getHistoryEntryFingerprint(entry);
+        if (seen.has(fingerprint)) {
+            continue;
+        }
+        seen.add(fingerprint);
+        deduped.push(entry);
+    }
+
+    return deduped;
+}
+
 type RewardsPayload = {
     wallet: Record<RewardAssetType, number>;
     freeCraftRemaining: Record<ChampionCraftType, number>;
@@ -133,7 +156,7 @@ const SELECT_OPTIONS: Record<string, string[]> = {
     tags: ["4k", "8k", "High Detail", "Masterpiece", "Trending on ArtStation", "Hyperrealistic", "Dramatic Lighting", "Unreal Engine 5", "Octane Render"],
 };
 
-const REWARD_ASSET_ORDER: RewardAssetType[] = ["GOLD", "ESSENCE", "DIAMOND"];
+const REWARD_ASSET_ORDER: RewardAssetType[] = ["GOLD"];
 const CRAFT_ORDER: ChampionCraftType[] = ["CUTIE", "GUERRIER", "MONSTRE", "DRAGON", "GOD"];
 
 export default function GamingPromptBuilder() {
@@ -730,7 +753,7 @@ export default function GamingPromptBuilder() {
                 isSource: false,
             };
 
-            setHistory(prev => [newEntry, ...prev]);
+            setHistory(prev => dedupeHistoryEntries([newEntry, ...prev]));
 
         } catch (err) {
             console.error("Erreur génération:", err);
@@ -947,8 +970,9 @@ export default function GamingPromptBuilder() {
 
     // SAUVEGARDE : À chaque fois que l'historique change
     useEffect(() => {
-        if (history.length > 0) {
-            safeLocalStorageSetItem(HISTORY_STORAGE_KEY, history);
+        const dedupedHistory = dedupeHistoryEntries(history);
+        if (dedupedHistory.length > 0) {
+            safeLocalStorageSetItem(HISTORY_STORAGE_KEY, dedupedHistory);
         }
     }, [history, HISTORY_STORAGE_KEY]);
 
@@ -961,9 +985,10 @@ export default function GamingPromptBuilder() {
                 const normalized = Array.isArray(parsed)
                     ? parsed.map(normalizeHistoryEntry).filter(Boolean) as HistoryEntry[]
                     : [];
-                setHistory(normalized);
+                const dedupedHistory = dedupeHistoryEntries(normalized);
+                setHistory(dedupedHistory);
                 // Optionnel : charger la dernière image au démarrage
-                if (normalized.length > 0) restoreConfiguration(normalized[0]);
+                if (dedupedHistory.length > 0) restoreConfiguration(dedupedHistory[0]);
             } catch (e) {
                 console.error("Erreur lecture historique", e);
             }
@@ -1041,7 +1066,6 @@ export default function GamingPromptBuilder() {
     useEffect(() => {
         if (!isUpdateMode || !updateSourceChampion) return;
         setHistory((prev) => {
-            if (prev.some((item) => item.isSource)) return prev;
             const sourceEntry: HistoryEntry = {
                 id: -1,
                 imageStates: updateSourceChampion.imageStates,
@@ -1057,7 +1081,13 @@ export default function GamingPromptBuilder() {
                 animationQuality: updateSourceChampion.animationQuality,
                 isSource: true,
             };
-            return [sourceEntry, ...prev];
+            const withoutEquivalentSource = prev.filter(
+                (item) => getHistoryEntryFingerprint(item) !== getHistoryEntryFingerprint(sourceEntry)
+            );
+            if (withoutEquivalentSource.some((item) => item.isSource)) {
+                return withoutEquivalentSource;
+            }
+            return dedupeHistoryEntries([sourceEntry, ...withoutEquivalentSource]);
         });
     }, [isUpdateMode, updateSourceChampion]);
 
@@ -1145,7 +1175,7 @@ export default function GamingPromptBuilder() {
             <section className="mx-5 mt-8 mb-6 flex flex-col md:flex-row gap-4 items-stretch">
                 <div className={cn(
                     "flex-shrink-0 space-y-2 bg-[#24262E] p-3 rounded-sm",
-                    isUpdateMode ? "flex-1" : "flex-1 md:flex-[1.25]"
+                    isUpdateMode ? "flex-1" : "flex-1 md:flex-[1.6]"
                 )}>
                     <div className="flex justify-between items-center px-1">
                         <span className="text-[9px] font-mono text-gray-500 uppercase tracking-widest">
@@ -1205,7 +1235,7 @@ export default function GamingPromptBuilder() {
                  {/* partie droite */}
 
                 {!isUpdateMode && (
-                <div className="flex-1 rounded-sm border border-gray-800 bg-[#1a1c24] p-4 space-y-4">
+                <div className="w-full md:w-[320px] md:min-w-[320px] md:max-w-[360px] rounded-sm border border-gray-800 bg-[#1a1c24] p-4 space-y-4">
                     <div>
                         <div className="mb-2 flex items-center justify-between gap-2">
                             <div className="text-[9px] font-mono uppercase tracking-[0.2em] text-gray-500">
@@ -1232,7 +1262,7 @@ export default function GamingPromptBuilder() {
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 gap-2">
                             {REWARD_ASSET_ORDER.map((assetType) => {
                                 const amount = rewardsData?.wallet?.[assetType] ?? 0;
                                 const meta = rewardsData?.assetMeta?.[assetType];
@@ -1245,59 +1275,19 @@ export default function GamingPromptBuilder() {
                                 return (
                                     <div
                                         key={assetType}
-                                        className="rounded-sm border border-white/10 bg-black/40 p-2 flex items-center justify-center"
+                                        className="rounded-sm border border-white/10 bg-black/40 p-3 flex items-center gap-3"
                                     >
-                                        <div className="relative w-15 h-15">
+                                        <div className="relative w-12 h-12 shrink-0">
                                             <Image src={meta?.image || fallbackImage} alt={meta?.label || assetType} fill className="object-contain" />
                                         </div>
 
-                                        <div className="flex flex-col">
-                                            <span className="text-[9px] mt-1 font-mono text-gray-300 uppercase">{meta?.label || REWARD_ASSET_LABELS[assetType]}</span>
-                                            <span className="text-sm font-black text-white">{isRewardsLoading ? "..." : amount}</span>
+                                        <div className="flex min-w-0 flex-col">
+                                            <span className="text-[9px] font-mono text-gray-300 uppercase">{meta?.label || REWARD_ASSET_LABELS[assetType]}</span>
+                                            <span className="text-lg font-black text-white">{isRewardsLoading ? "..." : amount}</span>
                                         </div>
                                     </div>
                                 );
                             })}
-                        </div>
-
-                        <div className="mt-3 rounded-sm border border-cyan-400/25 bg-cyan-500/5 p-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 text-[9px] font-mono uppercase tracking-[0.15em] text-cyan-200">
-                                    <Zap size={12} />
-                                    AI Credits
-                                </div>
-                                <span className={cn(
-                                    "text-xs font-black",
-                                    (aiCredits ?? 0) < selectedAnimationPreset.aiCreditCost ? "text-rose-300" : "text-cyan-100"
-                                )}>
-                                    {isAiCreditsLoading ? "..." : (aiCredits ?? 0)}
-                                </span>
-                            </div>
-                            <div className="mt-1 text-[9px] font-mono text-slate-300">
-                                Génération: {selectedAnimationPreset.aiCreditCost} · By IA: {AI_CREDIT_COSTS.ENHANCE_PROMPT}
-                            </div>
-                            <div className="mt-2 flex flex-wrap items-center gap-2">
-                                {!isAuthenticated ? (
-                                    <Link
-                                        href="/signin"
-                                        className="rounded-sm border border-white/20 bg-white/5 px-2 py-1 text-[9px] font-mono uppercase tracking-[0.1em] text-white/90 hover:bg-white/10"
-                                    >
-                                        Se connecter
-                                    </Link>
-                                ) : (
-                                    <Link
-                                        href="/billing"
-                                        className="rounded-sm border border-cyan-400/40 bg-cyan-500/10 px-2 py-1 text-[9px] font-mono uppercase tracking-[0.1em] text-cyan-200 hover:bg-cyan-400 hover:text-slate-900 transition-colors"
-                                    >
-                                        Recharger credits
-                                    </Link>
-                                )}
-                                {!isAiCreditsLoading && !canAffordChampionGenerate && (
-                                    <span className="text-[9px] font-mono text-rose-300">
-                                        Crédits insuffisants pour générer.
-                                    </span>
-                                )}
-                            </div>
                         </div>
                     </div>
 
@@ -1619,7 +1609,7 @@ export default function GamingPromptBuilder() {
                 {/* COLONNE DROITE : MODULES */}
                 <div className="lg:col-span-7  p-6 space-y-8 overflow-y-auto h-full bg-[#1c1e26] border-t border-gray-800">
                     <section>
-                        <h4 className="text-[10px] font-mono text-gray-500 uppercase mb-4 tracking-widest text-center">Modules Disponibles ({activeModules.length}/{MAX_SLOTS})</h4>
+                        <h4 className="text-[10px] font-mono text-blue-400 uppercase mb-4 tracking-widest text-center">Modules Disponibles ({activeModules.length}/{MAX_SLOTS})</h4>
                         <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
                             {PROMPT_MODULES.map(module => {
                                 const Icon = module.icon;
@@ -1632,7 +1622,7 @@ export default function GamingPromptBuilder() {
                                         className={`cursor-pointer flex flex-col 
                                   items-center p-4 rounded-lg border transition-all duration-300 ${isActive
                                                 ? "bg-gradient-to-br from-[#5865F2] to-[#5AA3CB] border-white text-white scale-105 shadow-lg"
-                                                : "bg-[#24262E] border-gray-700 text-gray-500 hover:border-gray-500"
+                                                : "bg-[#24262E] border-gray-700 text-white/60 hover:border-gray-500 hover:text-white"
                                             }`}
                                     >
                                         <Icon size={20} />
@@ -1644,20 +1634,17 @@ export default function GamingPromptBuilder() {
                     </section>
 
                     <section className="space-y-4">
-
-                        <h4 className="text-[10px] font-mono text-gray-500 uppercase mb-2 tracking-widest">Édition des détails</h4>
-
-
+                        <h4 className="text-[10px] font-mono text-blue-400 uppercase mb-2 tracking-widest">Édition des détails</h4>
 
                         {isUpdateMode ? (
-                            <div className="rounded-lg border border-cyan-400/40 bg-cyan-500/10 p-4 space-y-2">
-                                <label className="text-[10px] text-cyan-300 font-mono flex items-center gap-2 uppercase tracking-widest">
+                            <div className="rounded-lg border border-blue-400/30 bg-blue-500/10 p-4 space-y-2">
+                                <label className="text-[10px] text-blue-400 font-mono flex items-center gap-2 uppercase tracking-widest">
                                     <Package size={12} /> Type verrouillé
                                 </label>
                                 <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-white">
                                     {updateSourceChampion?.championType || selectedChampionType}
                                 </div>
-                                <div className={cn("text-[10px] font-mono", canUpdateChampion ? "text-cyan-100/90" : "text-rose-300/90")}>
+                                <div className="text-[10px] font-mono text-blue-400">
                                     {canUpdateChampion
                                         ? `Upgrades restants: ${updateUpgradesRemaining}`
                                         : "Aucun upgrade restant pour ce champion."}
@@ -1669,11 +1656,11 @@ export default function GamingPromptBuilder() {
                                     <Package size={12} /> Type à Générer
                                 </label>
                                 <div className="relative">
-                                    <Package size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5AA3CB]/80 pointer-events-none" />
+                                    <Package size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-400/80 pointer-events-none" />
                                     <select
                                         value={selectedChampionType}
                                         onChange={(e) => setSelectedChampionType(e.target.value as ChampionCraftType)}
-                                        className="w-full h-10 rounded-md border border-gray-600 bg-black/40 pl-9 pr-9 text-[11px] font-mono text-white uppercase tracking-[0.08em] outline-none transition-colors focus:border-[#5AA3CB]/70 focus:ring-1 focus:ring-[#5AA3CB]/25 appearance-none"
+                                        className="w-full h-10 rounded-md border border-gray-600 bg-black/40 pl-9 pr-9 text-[11px] font-mono text-white uppercase tracking-[0.08em] outline-none transition-colors focus:border-blue-400/70 focus:ring-1 focus:ring-blue-400/25 appearance-none"
                                     >
                                         {CRAFT_ORDER.map((type) => {
                                             const cost = rewardsData?.craftCosts?.[type] ?? CHAMPION_CRAFT_COSTS[type];
@@ -1693,33 +1680,30 @@ export default function GamingPromptBuilder() {
                                             );
                                         })}
                                     </select>
-                                    <ChevronsUpDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                                    <ChevronsUpDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-400/60 pointer-events-none" />
                                 </div>
-                                <div
-                                    className={cn(
-                                        "text-[10px] font-mono uppercase tracking-[0.08em]",
-                                        canCreateSelectedType ? "text-emerald-300/90" : "text-amber-300/90"
-                                    )}
-                                >
+
+                                <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-blue-400">
                                     {canCreateSelectedType
                                         ? hasSelectedTypeFreeCraft
                                             ? `TYPE ${selectedChampionType} DISPONIBLE: GRATUIT X${selectedTypeFreeCraftRemaining}`
                                             : `TYPE ${selectedChampionType} DISPONIBLE`
                                         : `TYPE ${selectedChampionType} BLOQUÉ: ${selectedTypeMissingAssets.map((entry) => `${entry.missing} ${REWARD_ASSET_LABELS[entry.asset]}`).join(" · ")}`}
                                 </div>
+                                
                             </div>
                         )}
 
                         <div className="rounded-lg border border-gray-700 bg-[#24262E] p-4 space-y-3">
-                            <label className="text-[10px] text-rose-300 font-mono flex items-center gap-2 uppercase tracking-widest">
+                            <label className="text-[10px] text-blue-400 font-mono flex items-center gap-2 uppercase tracking-widest">
                                 <Zap size={12} /> Qualité animation attack
                             </label>
                             <div className="relative">
-                                <Zap size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-rose-300/80 pointer-events-none" />
+                                <Zap size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-400/80 pointer-events-none" />
                                 <select
                                     value={selectedAnimationQuality}
                                     onChange={(e) => setSelectedAnimationQuality(e.target.value as ChampionAnimationQuality)}
-                                    className="w-full h-10 rounded-md border border-gray-600 bg-black/40 pl-9 pr-9 text-[11px] font-mono text-white uppercase tracking-[0.08em] outline-none transition-colors focus:border-rose-300/70 focus:ring-1 focus:ring-rose-300/25 appearance-none"
+                                    className="w-full h-10 rounded-md border border-gray-600 bg-black/40 pl-9 pr-9 text-[11px] font-mono text-white uppercase tracking-[0.08em] outline-none transition-colors focus:border-blue-400/70 focus:ring-1 focus:ring-blue-400/25 appearance-none"
                                 >
                                     {Object.values(CHAMPION_ANIMATION_PRESETS).map((preset) => (
                                         <option key={preset.quality} value={preset.quality}>
@@ -1727,9 +1711,9 @@ export default function GamingPromptBuilder() {
                                         </option>
                                     ))}
                                 </select>
-                                <ChevronsUpDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                                <ChevronsUpDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-400/60 pointer-events-none" />
                             </div>
-                            <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-300 sm:grid-cols-4">
+                            <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-blue-400 sm:grid-cols-4">
                                 <div className="rounded border border-white/10 bg-black/30 px-2 py-2">
                                     Idle: <span className="font-black text-white">1</span>
                                 </div>
@@ -1743,19 +1727,16 @@ export default function GamingPromptBuilder() {
                                     Total: <span className="font-black text-white">{selectedAnimationPreset.totalImageCount}</span>
                                 </div>
                             </div>
-                            <div className="flex items-center justify-between gap-3 rounded border border-rose-300/20 bg-rose-500/5 px-3 py-2">
+                            <div className="flex items-center justify-between gap-3 rounded border border-blue-400/20 bg-blue-500/5 px-3 py-2">
                                 <div>
-                                    <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-rose-200">
+                                    <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-blue-400">
                                         {selectedAnimationPreset.label}
                                     </div>
-                                    <div className="text-[10px] font-mono text-slate-300">
+                                    <div className="text-[10px] font-mono text-white/80">
                                         {selectedAnimationPreset.description}
                                     </div>
                                 </div>
-                                <div className={cn(
-                                    "text-right text-[10px] font-mono uppercase tracking-[0.08em]",
-                                    canAffordChampionGenerate ? "text-emerald-300" : "text-rose-300"
-                                )}>
+                                <div className="text-right text-[10px] font-mono uppercase tracking-[0.08em] text-blue-400">
                                     Coût IA
                                     <div className="text-sm font-black text-white">{selectedAnimationPreset.aiCreditCost}</div>
                                 </div>
@@ -1768,7 +1749,7 @@ export default function GamingPromptBuilder() {
 
 
                         {activeModules.length === 0 && (
-                            <div className="text-center py-20 border-2 border-dashed border-gray-800 rounded-xl text-gray-600 font-mono text-xs">
+                            <div className="text-center py-20 border-2 border-dashed border-gray-800 rounded-xl text-blue-400/70 font-mono text-xs">
                                 SÉLECTIONNEZ UN MODULE POUR COMMENCER L'ÉDITION
                             </div>
                         )}
@@ -1794,7 +1775,7 @@ export default function GamingPromptBuilder() {
                                                 {/* 🗑️ NOUVEAU : BOUTON SUPPRIMER POUR TOUT LE MODULE (Surtout pour Tags) */}
                                                 <button
                                                     onClick={() => toggleModule(id)}
-                                                    className="text-gray-600 hover:text-red-500 transition-colors"
+                                                    className="text-white/35 hover:text-blue-400 transition-colors"
                                                     title="Supprimer le module"
                                                 >
                                                     <Trash2 size={12} />
@@ -1820,7 +1801,7 @@ export default function GamingPromptBuilder() {
                                                     {values.filter(t => t !== "").map((tag, tagIdx) => (
                                                         <span
                                                             key={tagIdx}
-                                                            className="flex items-center gap-1.5 bg-[#5AA3CB]/10 text-[#5AA3CB] text-[10px] font-mono px-2 py-1 rounded border border-[#5AA3CB]/20 animate-in zoom-in-95"
+                                                            className="flex items-center gap-1.5 bg-[#5AA3CB]/10 text-blue-400 text-[10px] font-mono px-2 py-1 rounded border border-[#5AA3CB]/20 animate-in zoom-in-95"
                                                         >
                                                             {tag}
                                                             <button
@@ -1836,7 +1817,7 @@ export default function GamingPromptBuilder() {
                                                         <input
                                                             type="text"
                                                             placeholder={values.length === 1 && values[0] === "" ? "Tapez un mot + virgule..." : ""}
-                                                            className="flex-1 bg-transparent border-none outline-none text-white text-[11px] font-mono min-w-[120px] placeholder:text-gray-600"
+                                                            className="flex-1 bg-transparent border-none outline-none text-white text-[11px] font-mono min-w-[120px] placeholder:text-white/35"
                                                             onKeyDown={(e) => {
                                                                 const input = e.currentTarget;
                                                                 const val = input.value.trim().replace(",", "");
@@ -1866,7 +1847,7 @@ export default function GamingPromptBuilder() {
                                                         <div className="flex gap-2 items-start">
                                                             {id === "colorPalette" ? (
                                                                 <div className="w-full bg-black/40 p-4 rounded-lg border border-gray-800">
-                                                                    <p className="text-[9px] text-gray-500 mb-3 uppercase font-mono tracking-widest">
+                                                                    <p className="text-[9px] text-blue-400/75 mb-3 uppercase font-mono tracking-widest">
                                                                         Éditeur de Palette (Max 5)
                                                                     </p>
                                                                     <div className="flex flex-wrap gap-3">
@@ -1907,7 +1888,7 @@ export default function GamingPromptBuilder() {
                                                                                     const current = val ? val.split(", ") : ["#5AA3CB"];
                                                                                     updateSubSlot(id, index, [...current, "#FFFFFF"].join(", "));
                                                                                 }}
-                                                                                className="w-12 h-12 rounded-md border-2 border-dashed border-gray-700 flex items-center justify-center text-gray-500 hover:border-[#5AA3CB] hover:text-[#5AA3CB] transition-all"
+                                                                                className="w-12 h-12 rounded-md border-2 border-dashed border-gray-700 flex items-center justify-center text-blue-400/70 hover:border-blue-400 hover:text-blue-400 transition-all"
                                                                             >
                                                                                 +
                                                                             </button>
@@ -1916,7 +1897,7 @@ export default function GamingPromptBuilder() {
                                                                     </div>
                                                                     <div className="mt-3 flex gap-2">
                                                                         {(val ? val.split(", ") : ["#5AA3CB"]).map((c, i) => (
-                                                                            <span key={i} className="text-[8px] font-mono text-gray-500 bg-black/20 px-1.5 py-0.5 rounded border border-gray-800 uppercase">
+                                                                            <span key={i} className="text-[8px] font-mono text-blue-400/75 bg-black/20 px-1.5 py-0.5 rounded border border-gray-800 uppercase">
                                                                                 {c}
                                                                             </span>
                                                                         ))}
@@ -1936,20 +1917,20 @@ export default function GamingPromptBuilder() {
                                                                     </PopoverTrigger>
                                                                     <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0 bg-[#24262E] border-gray-700">
                                                                         <Command className="bg-transparent text-white" shouldFilter={false}>
-                                                                            <CommandInput
-                                                                                placeholder={`Rechercher ou taper...`}
-                                                                                className="h-9 text-white"
-                                                                                value={val}
+                                                                                <CommandInput
+                                                                                    placeholder={`Rechercher ou taper...`}
+                                                                                    className="h-9 text-white"
+                                                                                    value={val}
                                                                                 onValueChange={(search) => updateSubSlot(id, index, search)}
                                                                             />
                                                                             <CommandList>
-                                                                                <CommandEmpty className="p-4 text-[10px] text-gray-500 text-center">Appuyez sur "Entrée"</CommandEmpty>
+                                                                                <CommandEmpty className="p-4 text-[10px] text-blue-400/70 text-center">Appuyez sur "Entrée"</CommandEmpty>
                                                                                 <CommandGroup>
                                                                                     {options.map((option) => (
                                                                                         <CommandItem
                                                                                             key={option}
                                                                                             value={option}
-                                                                                            className="text-white hover:bg-[#5AA3CB] cursor-pointer text-xs"
+                                                                                            className="text-white hover:bg-blue-500/80 cursor-pointer text-xs"
                                                                                             onSelect={(currentValue) => updateSubSlot(id, index, currentValue)}
                                                                                         >
                                                                                             <Check className={cn("mr-2 h-4 w-4", val === option ? "opacity-100" : "opacity-0")} />
@@ -1965,14 +1946,14 @@ export default function GamingPromptBuilder() {
                                                                 <Input
                                                                     value={val || ""}
                                                                     onChange={(e) => updateSubSlot(id, index, e.target.value)}
-                                                                    className="bg-black/40 border-gray-600 text-white focus:border-[#5AA3CB]"
-                                                                    placeholder={`Décrivez votre ${mod.label.toLowerCase()}...`}
-                                                                />
-                                                            )}
+                                                                className="bg-black/40 border-gray-600 text-white focus:border-blue-400"
+                                                                placeholder={`Décrivez votre ${mod.label.toLowerCase()}...`}
+                                                            />
+                                                        )}
 
                                                             {/* 🗑️ On garde ta poubelle ici pour le cas standard */}
                                                             {id !== "colorPalette" && (
-                                                                <button onClick={() => removeSubSlot(id, index)} className="text-gray-600 hover:text-red-400 p-1">
+                                                                <button onClick={() => removeSubSlot(id, index)} className="text-white/35 hover:text-blue-400 p-1">
                                                                     <Trash2 size={14} />
                                                                 </button>
                                                             )}
@@ -1982,8 +1963,8 @@ export default function GamingPromptBuilder() {
                                                         {["subject", "character", "style", "objects"].includes(id) && (
                                                             <div className="ml-1 mt-1">
                                                                 {!moduleImages[`${id}-${index}`] ? (
-                                                                    <label className="flex items-center gap-2 text-[9px] font-mono text-gray-500 hover:text-[#5AA3CB] cursor-pointer transition-colors group">
-                                                                        <div className="p-1 rounded bg-black/20 border border-gray-800 group-hover:border-[#5AA3CB]/50">
+                                                                    <label className="flex items-center gap-2 text-[9px] font-mono text-blue-400/75 hover:text-blue-400 cursor-pointer transition-colors group">
+                                                                        <div className="p-1 rounded bg-black/20 border border-gray-800 group-hover:border-blue-400/50">
                                                                             <ImagePlus size={12} />
                                                                         </div>
                                                                         <span>LIER UNE RÉFÉRENCE IMAGE</span>
@@ -2011,7 +1992,7 @@ export default function GamingPromptBuilder() {
                                                                                 delete next[`${id}-${index}`];
                                                                                 return next;
                                                                             })}
-                                                                            className="p-1 text-gray-500 hover:text-red-500 transition-colors"
+                                                                            className="p-1 text-white/35 hover:text-blue-400 transition-colors"
                                                                         >
                                                                             <X size={12} />
                                                                         </button>

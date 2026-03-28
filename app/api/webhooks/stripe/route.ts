@@ -56,8 +56,8 @@ export async function POST(req: Request) {
         }
 
         const gold = Number.parseInt(session.metadata?.gold ?? "0", 10);
-        const essence = Number.parseInt(session.metadata?.essence ?? "0", 10);
-        const diamond = Number.parseInt(session.metadata?.diamond ?? "0", 10);
+        const essence = 0;
+        const diamond = 0;
 
         if (gold <= 0 && essence <= 0 && diamond <= 0) {
           return NextResponse.json({ error: "No reward amounts found in metadata." }, { status: 400 });
@@ -67,8 +67,6 @@ export async function POST(req: Request) {
           userId,
           amounts: {
             GOLD: Math.max(0, gold),
-            ESSENCE: Math.max(0, essence),
-            DIAMOND: Math.max(0, diamond),
           },
           source: AssetSource.ADMIN,
           matchId,
