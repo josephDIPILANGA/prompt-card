@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useMotionValue, useSpring, useTransform } from "framer-motion";
-import { BadgeInfo, Crown, Cross, EyeOff, Flame, Ghost, Play, Shield, Sparkles, Swords, UserRound, Zap } from "lucide-react";
+import { BadgeInfo, Crown, Cross, EyeOff, Flame, Ghost, Lock, Play, Shield, Sparkles, Swords, UserRound, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ComponentType } from "react";
 import { useRouter } from "next/navigation";
@@ -928,9 +928,35 @@ export default function ChampionsPage() {
 
               <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent opacity-80" />
                 {isUpgradeLocked && (
-                    <span className="absolute top-3 left-1/2 z-20 -translate-x-1/2 px-2 py-1 rounded border border-rose-300/60 bg-rose-500/20 text-rose-100 text-[10px] font-mono uppercase tracking-[0.08em]">
-                      Upgrade Required
-                    </span>
+                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/30">
+                    <div className="relative h-36 w-36 sm:h-44 sm:w-44">
+                      <Image
+                        src="/coffre/coffre.png"
+                        alt="Upgrade chest"
+                        fill
+                        className="object-contain drop-shadow-[0_0_22px_rgba(90,163,203,0.3)]"
+                      />
+                    </div>
+                  </div>
+                )}
+                {isUpgradeLocked && isOwner && (
+                  <button
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      router.push(`/update-champion?championId=${champion.id}`);
+                    }}
+                    className="absolute top-3 left-1/2 z-20 -translate-x-1/2 inline-flex items-center gap-1.5 rounded border border-rose-300/60 bg-rose-500/20 px-2 py-1 text-[10px] font-mono uppercase tracking-[0.08em] text-rose-100 transition-colors hover:bg-rose-500/30"
+                    title="Upgrade Required"
+                  >
+                    <Lock size={10} />
+                    Upgrade Required
+                  </button>
+                )}
+                {isUpgradeLocked && !isOwner && (
+                  <span className="absolute top-3 left-1/2 z-20 -translate-x-1/2 inline-flex items-center gap-1.5 rounded border border-rose-300/60 bg-rose-500/20 px-2 py-1 text-[10px] font-mono uppercase tracking-[0.08em] text-rose-100">
+                    <Lock size={10} />
+                    Upgrade Required
+                  </span>
                 )}
                 {isRecovering && (
                     <span className="absolute top-14 left-1/2 z-20 -translate-x-1/2 px-2 py-1 rounded border border-amber-300/60 bg-amber-500/20 text-amber-100 text-[10px] font-mono uppercase tracking-[0.08em]">
@@ -953,7 +979,7 @@ export default function ChampionsPage() {
                   LVL {champion.level}
                 </div>
 
-                {isOwner && (
+                {isOwner && !isUpgradeLocked && (
                   <button
                     onClick={(event) => {
                       event.stopPropagation();
@@ -962,22 +988,18 @@ export default function ChampionsPage() {
                     disabled={isRecovering || (!isUpgradeLocked && availableUpgrades <= 0)}
                     className={cn(
                       "absolute top-11 right-3 z-20 rounded border px-2 py-1 text-[9px] font-mono uppercase tracking-[0.08em] transition-colors",
-                      isUpgradeLocked
-                        ? "border-rose-300/70 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
-                        : "border-cyan-300/60 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30",
+                      "border-cyan-300/60 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30",
                       (isRecovering || (!isUpgradeLocked && availableUpgrades <= 0)) && "cursor-not-allowed opacity-45 hover:bg-cyan-500/15"
                     )}
                     title={
-                      isUpgradeLocked
-                        ? "Upgrade Required"
-                        : isRecovering
+                      isRecovering
                         ? "Champion en régénération."
                         : availableUpgrades <= 0
                           ? "Niveau insuffisant pour upgrade."
                           : "Mettre à jour l'apparence du champion."
                     }
                   >
-                    {isUpgradeLocked ? "Upgrade" : `Upgrade x${availableUpgrades}`}
+                    {`Upgrade x${availableUpgrades}`}
                   </button>
                 )}
 

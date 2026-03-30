@@ -338,7 +338,6 @@ export default function ArenaLobbyPage() {
     <main className="min-h-screen bg-[#02040a] text-slate-200 p-4 md:p-8 relative overflow-hidden">
       {/* --- Grille de fond Tactique --- */}
       <div className="absolute inset-0 bg-[linear-gradient(to_right,#1e293b_1px,transparent_1px),linear-gradient(to_bottom,#1e293b_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)] opacity-20 pointer-events-none" />
-      
       <div className="max-w-6xl mx-auto relative z-10">
         
         {/* --- Header avec Hero Orc --- */}
@@ -538,6 +537,7 @@ export default function ArenaLobbyPage() {
               </div>
             </div>
           </section>
+
         </div>
       </div>
 

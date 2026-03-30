@@ -12,7 +12,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { buildPromptNodes, compilePrompt } from "@/utils/prompt-builder";
 import { resolveConflicts } from "@/data/prompt-model";
 import { useNotify } from "@/hooks/use-notify";
-import { toast } from "sonner";
+import { Toaster, toast } from "sonner";
 import AiSettingsPopUp from "@/app/component/popup/IaSettings";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -177,6 +177,7 @@ export default function GamingPromptBuilder() {
     const [moduleImages, setModuleImages] = useState<Record<string, string | null>>({});
     const [activeModules, setActiveModules] = useState<string[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isKeepingLook, setIsKeepingLook] = useState(false);
     const [generatedImageStates, setGeneratedImageStates] = useState<ChampionImageStates | null>(null);
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
     const [generatedImageId, setGeneratedImageId] = useState<string | null>(null);
@@ -203,6 +204,7 @@ export default function GamingPromptBuilder() {
         championType: ChampionCraftType;
         level: number;
         appearanceUpdatesUsed: number;
+        pendingUpgradeTier?: number | null;
         imageStates: ChampionImageStates;
         animationQuality: ChampionAnimationQuality;
         promptModulesJson?: any;
@@ -424,11 +426,6 @@ export default function GamingPromptBuilder() {
     };
 
     const loadAiCredits = async () => {
-        if (isUpdateMode) {
-            setAiCredits(null);
-            setIsAiCreditsLoading(false);
-            return;
-        }
         if (!isAuthenticated) {
             setAiCredits(null);
             setIsAiCreditsLoading(false);
@@ -468,6 +465,9 @@ export default function GamingPromptBuilder() {
                 championType: champion.archetype.type as ChampionCraftType,
                 level: Number(champion.level ?? 0),
                 appearanceUpdatesUsed: Number(champion.appearanceUpdatesUsed ?? 0),
+                pendingUpgradeTier: Number.isFinite(Number(champion.pendingUpgradeTier))
+                    ? Number(champion.pendingUpgradeTier)
+                    : null,
                 imageStates: {
                     idle: champion.imageIdleUrl as string,
                     attackFrames: normalizeAttackFrames(champion.imageAttackFrameUrls, champion.imageAttackUrl as string),
@@ -675,9 +675,13 @@ export default function GamingPromptBuilder() {
             return;
         }
 
+        const promptToSend = activePromptView === 'ai' && aiSuggestedPrompt
+            ? aiSuggestedPrompt
+            : compiledPrompt;
+
         // 1. GARDE DE SÉCURITÉ LOCALE
-        if (isSubmitting || activeModules.length === 0 || compiledPrompt.trim().length < 5) {
-            if (compiledPrompt.trim().length < 5) {
+        if (isSubmitting || promptToSend.trim().length < 5) {
+            if (promptToSend.trim().length < 5) {
                 toast.info("Prompt trop court", { description: "Écrivez au moins 5 caractères." });
             }
             return;
@@ -688,16 +692,15 @@ export default function GamingPromptBuilder() {
             setIsGeneratingImage(true);
             setGeneratedImageId(null);
 
-            const promptToSend = activePromptView === 'ai' && aiSuggestedPrompt
-                ? aiSuggestedPrompt
-                : compiledPrompt;
-
             const payload = {
                 prompt: promptToSend,
                 provider: DEFAULT_PROVIDER_ID,
                 modelVersion: DEFAULT_MODEL_VERSION,
                 animationQuality: selectedAnimationQuality,
                 generationMode: activePromptView,
+                sourceReferenceUrl: isUpdateMode
+                    ? (currentImageData?.imageStates.idle || updateSourceChampion?.imageStates.idle || null)
+                    : null,
                 imageReferences: Object.entries(moduleImages)
                     .filter(([_, value]) => value !== null)
                     .map(([key, value]) => ({
@@ -828,7 +831,9 @@ export default function GamingPromptBuilder() {
 
             // 3. SUCCÈS : Notification stylisée
             notifySuccess(isUpdateMode ? "Update visuel confirmé" : "Matérialisation confirmée", generatedImageStates.idle);
-            if (!isUpdateMode) {
+            if (isUpdateMode) {
+                router.push("/champions");
+            } else {
                 void loadRewards();
             }
 
@@ -837,6 +842,67 @@ export default function GamingPromptBuilder() {
             notifyError(500, "Connexion perdue avec la base de données.");
         } finally {
             setIsSubmitting(false);
+        }
+    };
+
+    const confirmSaveWinnerToDB = () => {
+        if (!isUpdateMode) {
+            void saveWinnerToDB();
+            return;
+        }
+
+        toast("Confirm upgrade", {
+            description: "Use this image as the new champion look?",
+            action: {
+                label: "Confirm",
+                onClick: () => {
+                    void saveWinnerToDB();
+                },
+            },
+            cancel: {
+                label: "Cancel",
+                onClick: () => {},
+            },
+            duration: 12000,
+        });
+    };
+
+    const handleKeepLook = async () => {
+        if (!isUpdateMode || !updateSourceChampion?.id) return;
+        if (!isAuthenticated) {
+            toast.info("Connexion requise", {
+                description: "Vous devez vous connecter pour résoudre cet upgrade.",
+            });
+            return;
+        }
+
+        try {
+            setIsKeepingLook(true);
+            const res = await fetch("/api/champions/resolve-upgrade", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    championId: updateSourceChampion.id,
+                    choice: "KEEP_LOOK",
+                }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                notifyError(res.status, data?.error || "Impossible de conserver l'apparence.");
+                return;
+            }
+
+            toast.success("Keep Look applied", {
+                description: "Le champion garde son apparence actuelle.",
+            });
+            void loadRewards();
+            router.push("/champions");
+        } catch (error) {
+            console.error(error);
+            notifyError(500, "Connexion perdue avec la base de données.");
+        } finally {
+            setIsKeepingLook(false);
         }
     };
 
@@ -1110,8 +1176,14 @@ export default function GamingPromptBuilder() {
         return vals.some(v => v.trim().length > 0);
     });
 
-    // Le bouton s'active si on a du contenu réel OU si le prompt IA est présent
-    const isReadyToGenerate = hasRealContent || (activePromptView === 'ai' && aiSuggestedPrompt.length > 0);
+    // En mode update, la présence du champion source suffit à autoriser une nouvelle génération.
+    const hasUpdateSourceContext = isUpdateMode && Boolean(updateSourceChampion?.imageStates.idle);
+    // Le bouton s'active si on a du contenu réel, un prompt IA, ou une base valide en mode update.
+    const isReadyToGenerate =
+        hasRealContent ||
+        compiledPrompt.trim().length >= 5 ||
+        (activePromptView === 'ai' && aiSuggestedPrompt.length > 0) ||
+        hasUpdateSourceContext;
     const isErrorState = generatedImageStates?.idle === ERROR_IMAGE;
     const wallet = rewardsData?.wallet ?? { GOLD: 0, ESSENCE: 0, DIAMOND: 0 };
     const selectedTypeCost = rewardsData?.craftCosts?.[selectedChampionType] ?? CHAMPION_CRAFT_COSTS[selectedChampionType];
@@ -1157,7 +1229,8 @@ export default function GamingPromptBuilder() {
     const updateUpgradesRemaining = updateSourceChampion
         ? Math.max(0, updateSourceChampion.level - updateSourceChampion.appearanceUpdatesUsed)
         : 0;
-    const canUpdateChampion = !isUpdateMode || updateUpgradesRemaining > 0;
+    const hasPendingUpgradeLock = Boolean(updateSourceChampion?.pendingUpgradeTier);
+    const canUpdateChampion = !isUpdateMode || hasPendingUpgradeLock || updateUpgradesRemaining > 0;
     const selectedAnimationPreset = getChampionAnimationPreset(selectedAnimationQuality);
     const canAffordChampionGenerate = (aiCredits ?? 0) >= selectedAnimationPreset.aiCreditCost;
     const canAffordPromptEnhance = (aiCredits ?? 0) >= AI_CREDIT_COSTS.ENHANCE_PROMPT;
@@ -1376,12 +1449,28 @@ export default function GamingPromptBuilder() {
 
                         {generatedImageStates && !isGeneratingImage && !isErrorState && (
                             <div className="absolute top-2 right-2 z-30 flex gap-2">
+                                {isUpdateMode && hasPendingUpgradeLock && currentImageData?.isSource && (
+                                    <Button
+                                        onClick={handleKeepLook}
+                                        disabled={isSubmitting || isKeepingLook}
+                                        className={cn(
+                                            "cursor-pointer transition-all duration-300 transform scale-90 group-hover:scale-100 flex items-center gap-2 px-4 h-10 rounded-full font-bold text-[10px] uppercase tracking-wider text-white border border-white/15 bg-black/65 shadow-2xl hover:bg-black/80",
+                                            (isSubmitting || isKeepingLook) && "opacity-90 cursor-default"
+                                        )}
+                                    >
+                                        {isKeepingLook ? (
+                                            <><RefreshCw size={16} className="animate-spin" /> Keep Look...</>
+                                        ) : (
+                                            <><Check size={16} /> Keep Look</>
+                                        )}
+                                    </Button>
+                                )}
                                 <Button
-                                    onClick={saveWinnerToDB}
-                                    disabled={isSubmitting || !!generatedImageId || !canUpdateChampion}
+                                    onClick={confirmSaveWinnerToDB}
+                                    disabled={isSubmitting || isKeepingLook || !!generatedImageId || !canUpdateChampion}
                                     className={cn(
                                         "cursor-pointer transition-all duration-300 transform scale-90 group-hover:scale-100 flex items-center gap-2 px-4 h-10 rounded-full font-bold text-[10px] uppercase tracking-wider text-white border-none shadow-2xl bg-gradient-to-br from-[#5865F2] to-[#5AA3CB]",
-                                        (generatedImageId || !canUpdateChampion) && "opacity-90 cursor-default"
+                                        (isKeepingLook || generatedImageId || !canUpdateChampion) && "opacity-90 cursor-default"
                                     )}
                                 >
                                     {isSubmitting ? "Enregistrement..." : generatedImageId ? (
@@ -2014,14 +2103,14 @@ export default function GamingPromptBuilder() {
                         <Button
                             onClick={handleAction}
                             // Le bouton est bloqué si on génère déjà OU si on n'a pas encore de vrai contenu
-                            disabled={isGeneratingImage || !isReadyToGenerate || (isAuthenticated && !canAffordChampionGenerate)}
+                            disabled={isGeneratingImage || !isReadyToGenerate || (isAuthenticated && !isAiCreditsLoading && !canAffordChampionGenerate)}
                             className={cn(
                                 "h-14 cursor-pointer rounded-xl font-bold text-sm uppercase tracking-[0.2em] transition-all duration-300",
                                 activePromptView === 'ai'
                                     ? "bg-gradient-to-r from-purple-600 to-blue-600"
                                     : "bg-gradient-to-r from-[#5865F2] to-[#5AA3CB]",
                                 // Visuel désactivé si pas prêt
-                                (isGeneratingImage || !isReadyToGenerate || (isAuthenticated && !canAffordChampionGenerate)) && "opacity-30 cursor-not-allowed grayscale-[0.8]"
+                                (isGeneratingImage || !isReadyToGenerate || (isAuthenticated && !isAiCreditsLoading && !canAffordChampionGenerate)) && "opacity-30 cursor-not-allowed grayscale-[0.8]"
                             )}
                         >
                             {/* LOGIQUE D'ICÔNE DYNAMIQUE */}
@@ -2051,6 +2140,8 @@ export default function GamingPromptBuilder() {
                 onConfirm={handleConfirmAiSettings}
                 isGenerating={isGeneratingAi}
             />
+
+            <Toaster richColors position="top-center" theme="dark" />
 
         </main>
     );

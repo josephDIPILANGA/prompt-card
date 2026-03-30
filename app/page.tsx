@@ -182,6 +182,14 @@ export default function HomePage() {
 
           <div className="relative min-h-[420px] flex items-center justify-center">
             <div className="absolute inset-8 rounded-[32px] border border-[#5AA3CB]/20 bg-[#07111a]/70 backdrop-blur-sm" />
+            <div className="absolute inset-y-10 right-6 hidden md:block w-[180px] pointer-events-none opacity-70">
+              <Image
+                src="/heros/champions/god/god-pose.png"
+                alt="AI Champion"
+                fill
+                className="object-contain drop-shadow-[0_0_26px_rgba(90,163,203,0.35)]"
+              />
+            </div>
             <div className="absolute top-12 left-8 rounded-full border border-[#5AA3CB]/20 bg-[#5AA3CB]/10 px-3 py-2 text-[10px] font-mono uppercase tracking-[0.22em] text-[#5AA3CB]">
               AI Reads The Board
             </div>

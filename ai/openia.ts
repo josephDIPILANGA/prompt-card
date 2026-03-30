@@ -136,11 +136,15 @@ function buildAttackFramePrompt(basePrompt: string, index: number, total: number
 
 export async function generateChampionStates(
   basePrompt: string,
-  animationQuality: ChampionAnimationQuality
+  animationQuality: ChampionAnimationQuality,
+  sourceReferenceUrl?: string | null
 ): Promise<ChampionImageStates> {
   const animationPreset = getChampionAnimationPreset(animationQuality);
   const idlePrompt = buildStatePrompt(basePrompt, "idle");
-  const idle = await createImage(idlePrompt);
+  const referenceUrl = typeof sourceReferenceUrl === "string" && sourceReferenceUrl.trim().length > 0
+    ? sourceReferenceUrl.trim()
+    : null;
+  const idle = referenceUrl ? await editFromReference(referenceUrl, idlePrompt) : await createImage(idlePrompt);
 
   const injuredPrompt = buildStatePrompt(basePrompt, "injured");
   const attackPrompts = Array.from({ length: animationPreset.attackFrameCount }, (_, index) =>

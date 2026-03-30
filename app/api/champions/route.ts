@@ -115,6 +115,13 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+    const rawSourceReferenceUrl =
+      typeof body?.sourceReferenceUrl === "string" && body.sourceReferenceUrl.trim().length > 0
+        ? body.sourceReferenceUrl.trim()
+        : null;
+    const sourceReferenceUrl = rawSourceReferenceUrl
+      ? new URL(rawSourceReferenceUrl, request.nextUrl.origin).toString()
+      : null;
     const rawAnimationQuality = typeof body?.animationQuality === "string" ? body.animationQuality.trim().toUpperCase() : "";
     const animationQuality: ChampionAnimationQuality = isChampionAnimationQuality(rawAnimationQuality)
       ? rawAnimationQuality
@@ -176,7 +183,7 @@ export async function POST(request: NextRequest) {
       throw error;
     }
 
-    const states = await generateChampionStates(prompt, animationQuality);
+    const states = await generateChampionStates(prompt, animationQuality, sourceReferenceUrl);
     const [idleUploaded, injuredUploaded, attackFrameUploads] = await Promise.all([
       uploadToCloudinary(states.idle),
       uploadToCloudinary(states.injured),

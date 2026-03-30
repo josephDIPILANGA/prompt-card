@@ -36,6 +36,84 @@ type LevelUpPopup = {
   newLevel: number;
 };
 
+const DEFAULT_SPECIAL_BACKGROUND_EFFECT: AttackBackgroundEffectConfig = {
+  style: "radial_impact_lines",
+  totalDuration: 980,
+  enterMs: 110,
+  peakMs: 360,
+  exitMs: 420,
+  opacity: 0.66,
+  intensity: 0.96,
+  density: 26,
+  thickness: 1.65,
+  blur: 1.4,
+  drift: { x: 0, y: 0 },
+  supportEffects: [
+    { type: "flash", intensity: 0.2, enterMs: 40, peakMs: 100, exitMs: 130 },
+    { type: "vignette", intensity: 0.16, enterMs: 90, peakMs: 260, exitMs: 320 },
+  ],
+};
+
+function getSpecialCinematicTheme(specialCard: SpecialCard | null) {
+  switch (specialCard?.name) {
+    case "Phoenix":
+      return {
+        accentText: "text-orange-200",
+        accentBorder: "border-orange-300/35",
+        accentBg: "bg-orange-500/10",
+        titleGradient: "from-orange-300 via-amber-300 to-red-500",
+        glow: "bg-orange-400/18",
+        label: "Rebirth Protocol",
+      };
+    case "Immunité":
+      return {
+        accentText: "text-cyan-200",
+        accentBorder: "border-cyan-300/35",
+        accentBg: "bg-cyan-500/10",
+        titleGradient: "from-cyan-200 via-sky-300 to-blue-500",
+        glow: "bg-cyan-400/18",
+        label: "Shield Matrix",
+      };
+    case "Potion":
+    case "Potion Plus":
+      return {
+        accentText: "text-emerald-200",
+        accentBorder: "border-emerald-300/35",
+        accentBg: "bg-emerald-500/10",
+        titleGradient: "from-emerald-200 via-lime-300 to-green-500",
+        glow: "bg-emerald-400/18",
+        label: "Recovery Pulse",
+      };
+    case "Changement de place":
+      return {
+        accentText: "text-fuchsia-200",
+        accentBorder: "border-fuchsia-300/35",
+        accentBg: "bg-fuchsia-500/10",
+        titleGradient: "from-fuchsia-200 via-violet-300 to-purple-500",
+        glow: "bg-fuchsia-400/18",
+        label: "Swap Vector",
+      };
+    case "Mélange (Chaos)":
+      return {
+        accentText: "text-rose-200",
+        accentBorder: "border-rose-300/35",
+        accentBg: "bg-rose-500/10",
+        titleGradient: "from-rose-200 via-pink-300 to-fuchsia-500",
+        glow: "bg-rose-400/18",
+        label: "Chaos Field",
+      };
+    default:
+      return {
+        accentText: "text-cyan-200",
+        accentBorder: "border-cyan-300/35",
+        accentBg: "bg-cyan-500/10",
+        titleGradient: "from-cyan-300 via-cyan-400 to-blue-600",
+        glow: "bg-cyan-400/18",
+        label: "Special Card",
+      };
+  }
+}
+
 function getReactionMessages(state: GameState, action: NonNullable<GameState["lastAction"]>): string[] {
   const messages: string[] = [];
 
@@ -318,24 +396,6 @@ function ImmunityBlockEffect({ iKey }: { iKey: string }) {
     </div>
   );
 }
-
-const DEFAULT_ATTACK_BACKGROUND_EFFECT: AttackBackgroundEffectConfig = {
-  style: "horizontal_speed_lines",
-  totalDuration: 720,
-  enterMs: 90,
-  peakMs: 240,
-  exitMs: 390,
-  opacity: 0.62,
-  intensity: 0.92,
-  density: 28,
-  thickness: 1.35,
-  blur: 1.8,
-  drift: { x: 14, y: 0 },
-  supportEffects: [
-    { type: "flash", intensity: 0.24, enterMs: 40, peakMs: 90, exitMs: 130 },
-    { type: "vignette", intensity: 0.2, enterMs: 80, peakMs: 220, exitMs: 320 },
-  ],
-};
 
 // --- Constants & Stats ---
 const CARD_STATS = {
@@ -793,7 +853,10 @@ export default function ArenaPage() {
   const [injuredElectedCount, setInjuredElectedCount] = useState<number>(0);
   const [isCheckingElectedStatus, setIsCheckingElectedStatus] = useState(false);
   const arenaGridRef = useRef<HTMLDivElement | null>(null);
+  const attackBannerContainerRef = useRef<HTMLDivElement | null>(null);
+  const attackBannerMeasureRef = useRef<HTMLHeadingElement | null>(null);
   const [arenaGridSize, setArenaGridSize] = useState({ width: 0, height: 0 });
+  const [attackBannerScale, setAttackBannerScale] = useState(1);
 
   const lastActionRef = useRef<number>(0);
   const lastAiStateRef = useRef<number>(0);
@@ -806,6 +869,21 @@ export default function ArenaPage() {
   const cinematicPoseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const myTurnBlinkTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousLifeByCardRef = useRef<Map<string, number>>(new Map());
+
+  const cinematicDisplayCard = useMemo(() => {
+    if (!gameState?.arena?.length) {
+      return null;
+    }
+    if (isAnimating && activeAction) {
+      return gameState.arena.find((c) => c.id === activeAction.attackerId) ?? null;
+    }
+    if (selectedCardId) {
+      return gameState.arena.find((card) => card.id === selectedCardId) ?? gameState.arena[gameState.currentPlayerCardIndex] ?? null;
+    }
+    return gameState.arena[gameState.currentPlayerCardIndex] ?? null;
+  }, [activeAction, gameState, isAnimating, selectedCardId]);
+
+  const cinematicAttackBannerText = cinematicDisplayCard ? `${cinematicDisplayCard.type} Attack` : "";
 
   useEffect(() => {
     const hasGameId = Boolean(requestedGameId);
@@ -874,6 +952,41 @@ export default function ArenaPage() {
       observer.disconnect();
     };
   }, []);
+
+  useEffect(() => {
+    const isAttackBannerActive = Boolean(isAnimating && activeAction && cinematicPoseMode === "attack" && cinematicAttackBannerText);
+    if (!isAttackBannerActive) {
+      setAttackBannerScale(1);
+      return;
+    }
+
+    const updateScale = () => {
+      const container = attackBannerContainerRef.current;
+      const measure = attackBannerMeasureRef.current;
+      if (!container || !measure) return;
+
+      const availableWidth = Math.max(0, container.clientWidth * 0.96);
+      const measuredWidth = measure.scrollWidth;
+      if (!measuredWidth) {
+        setAttackBannerScale(1);
+        return;
+      }
+
+      setAttackBannerScale(Math.min(1, availableWidth / measuredWidth));
+    };
+
+    updateScale();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateScale);
+      return () => window.removeEventListener("resize", updateScale);
+    }
+
+    const observer = new ResizeObserver(() => updateScale());
+    if (attackBannerContainerRef.current) observer.observe(attackBannerContainerRef.current);
+    if (attackBannerMeasureRef.current) observer.observe(attackBannerMeasureRef.current);
+    return () => observer.disconnect();
+  }, [activeAction, cinematicAttackBannerText, cinematicPoseMode, isAnimating]);
 
   const addLog = useCallback((text: string, type: 'info' | 'action' | 'system' | 'timer' = 'info') => {
     setGameLogs(prev => {
@@ -1998,24 +2111,199 @@ export default function ArenaPage() {
         <div className="hidden md:flex w-[25%] h-full flex-col min-w-[320px]">
           <div className="flex-1 bg-slate-800/10 border border-white/5 rounded-3xl flex flex-col items-center justify-center p-4 sm:p-5 md:p-6 backdrop-blur-2xl relative overflow-hidden group shadow-2xl">
             <div className="absolute inset-0 bg-radial-gradient from-sky-500/5 to-transparent pointer-events-none" />
-            {isAnimating && activeAction ? (() => {
-              const attacker = gameState.arena.find((c) => c.id === activeAction.attackerId);
-              if (!attacker || cinematicPoseMode !== "attack") return null;
+            {(() => {
+              const cinematicCard = cinematicDisplayCard;
+              if (!cinematicCard && !specialCardPending) return null;
+              const backgroundLabel = isAnimating && activeAction && cinematicPoseMode === "attack"
+                ? `${cinematicCard?.type ?? "CARD"} ATTACK`
+                : `${cinematicCard?.type ?? "CARD"} READY`;
+              const specialTheme = getSpecialCinematicTheme(specialCardPending);
 
               return (
-                <AttackSpeedLines
-                  active
-                  frameIndex={attackFrameIndex}
-                  frameCount={getAttackFrameUrls(attacker).length}
-                  effect={DEFAULT_ATTACK_BACKGROUND_EFFECT}
-                  startDelayMs={180}
-                  className="z-10"
-                />
+                <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+                  <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(90,163,203,0.12),transparent_58%)]" />
+                  {specialCardPending ? (
+                    <div className="absolute inset-0">
+                      <motion.div
+                        animate={{ x: ["-28%", "0%"] }}
+                        transition={{ duration: 8, repeat: Infinity, ease: "linear" }}
+                        className="absolute top-[10%] left-0 flex gap-16 whitespace-nowrap opacity-[0.14]"
+                      >
+                        {Array.from({ length: 3 }).map((_, index) => (
+                          <h1
+                            key={`special-top-${specialCardPending.id}-${index}`}
+                            className="text-6xl xl:text-7xl font-[1000] tracking-tighter italic text-white leading-none uppercase"
+                          >
+                            {specialCardPending.name}{" "}
+                            <span className={cn("text-transparent bg-clip-text bg-gradient-to-b", specialTheme.titleGradient)}>
+                              Ready
+                            </span>
+                          </h1>
+                        ))}
+                      </motion.div>
+                      <motion.div
+                        animate={{ x: ["0%", "24%"] }}
+                        transition={{ duration: 10, repeat: Infinity, ease: "linear" }}
+                        className="absolute bottom-[14%] left-[-10%] flex gap-16 whitespace-nowrap opacity-[0.09]"
+                      >
+                        {Array.from({ length: 3 }).map((_, index) => (
+                          <h1
+                            key={`special-bottom-${specialCardPending.id}-${index}`}
+                            className="text-6xl xl:text-7xl font-[1000] tracking-tighter italic text-white leading-none uppercase"
+                          >
+                            {specialCardPending.name}{" "}
+                            <span className={cn("text-transparent bg-clip-text bg-gradient-to-b", specialTheme.titleGradient)}>
+                              Ready
+                            </span>
+                          </h1>
+                        ))}
+                      </motion.div>
+                    </div>
+                  ) : isAnimating && activeAction && cinematicPoseMode === "attack" ? (
+                    <div ref={attackBannerContainerRef} className="absolute inset-0 overflow-hidden">
+                      <motion.div
+                        key={`attack-flash-${backgroundLabel}`}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: [0, 0.45, 0] }}
+                        transition={{ duration: 0.28, ease: "easeOut" }}
+                        className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.32),transparent_62%)]"
+                      />
+                      <h1
+                        ref={attackBannerMeasureRef}
+                        className="absolute top-[9%] left-0 whitespace-nowrap text-[5.2rem] xl:text-[6.4rem] font-[1000] tracking-tighter italic text-white leading-none uppercase opacity-0"
+                      >
+                        {cinematicAttackBannerText}
+                      </h1>
+                      <motion.div
+                        key={`attack-echo-${backgroundLabel}`}
+                        initial={{ x: "-128%", opacity: 0 }}
+                        animate={{ x: "3.5%", opacity: 0.34 }}
+                        transition={{ duration: 0.5, ease: "easeOut" }}
+                        className="absolute top-[9%] left-0"
+                      >
+                        <h1
+                          className="whitespace-nowrap text-[5.2rem] xl:text-[6.4rem] font-[1000] tracking-tighter italic text-cyan-200 leading-none uppercase blur-[1.5px]"
+                          style={{ transform: `scale(${attackBannerScale})`, transformOrigin: "left top" }}
+                        >
+                          {cinematicAttackBannerText}
+                        </h1>
+                      </motion.div>
+                      <motion.div
+                        key={`attack-banner-${backgroundLabel}`}
+                        initial={{ x: "-120%", opacity: 0 }}
+                        animate={{ x: "2%", opacity: 1 }}
+                        transition={{ duration: 0.42, ease: "easeOut" }}
+                        className="absolute top-[9%] left-0"
+                      >
+                        <h1
+                          className="whitespace-nowrap text-[5.2rem] xl:text-[6.4rem] font-[1000] tracking-tighter italic text-white leading-none uppercase"
+                          style={{ transform: `scale(${attackBannerScale})`, transformOrigin: "left top" }}
+                        >
+                          {cinematicCard.type}{" "}
+                          <span className="text-transparent bg-clip-text bg-gradient-to-b from-cyan-300 via-cyan-400 to-blue-600">
+                            Attack
+                          </span>
+                        </h1>
+                      </motion.div>
+                    </div>
+                  ) : (
+                    <>
+                      <motion.div
+                        animate={{ x: ["-28%", "0%"] }}
+                        transition={{ duration: 8, repeat: Infinity, ease: "linear" }}
+                        className="absolute top-[10%] left-0 flex gap-16 whitespace-nowrap opacity-[0.14]"
+                      >
+                        {Array.from({ length: 3 }).map((_, index) => (
+                          <h1
+                            key={`cinematic-top-${backgroundLabel}-${index}`}
+                            className="text-6xl xl:text-7xl font-[1000] tracking-tighter italic text-white leading-none uppercase"
+                          >
+                            {cinematicCard.type}{" "}
+                            <span className="text-transparent bg-clip-text bg-gradient-to-b from-cyan-400 to-blue-600">
+                              Ready
+                            </span>
+                          </h1>
+                        ))}
+                      </motion.div>
+                      <motion.div
+                        animate={{ x: ["0%", "24%"] }}
+                        transition={{ duration: 10, repeat: Infinity, ease: "linear" }}
+                        className="absolute bottom-[14%] left-[-10%] flex gap-16 whitespace-nowrap opacity-[0.09]"
+                      >
+                        {Array.from({ length: 3 }).map((_, index) => (
+                          <h1
+                            key={`cinematic-bottom-${backgroundLabel}-${index}`}
+                            className="text-6xl xl:text-7xl font-[1000] tracking-tighter italic text-white leading-none uppercase"
+                          >
+                            {cinematicCard.type}{" "}
+                            <span className="text-transparent bg-clip-text bg-gradient-to-b from-cyan-400 to-blue-600">
+                              Ready
+                            </span>
+                          </h1>
+                        ))}
+                      </motion.div>
+                    </>
+                  )}
+                </div>
               );
-            })() : null}
+            })()}
 
             <AnimatePresence mode="wait">
-              {isAnimating && activeAction ? (
+              {specialCardPending ? (
+                <motion.div
+                  key={`special-cinematic-${specialCardPending.id}`}
+                  initial={{ opacity: 0, scale: 0.98 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, x: 80 }}
+                  className="flex flex-col items-center justify-center w-full"
+                >
+                  {(() => {
+                    const specialTheme = getSpecialCinematicTheme(specialCardPending);
+                    return (
+                      <>
+                        <div className={cn("text-[10px] font-bold tracking-[0.4em] mb-6 uppercase opacity-90", specialTheme.accentText)}>
+                          {specialTheme.label}
+                        </div>
+                        <motion.div
+                          initial={{ y: 12, opacity: 0.4, scale: 0.96 }}
+                          animate={{ y: [12, 0, 2], opacity: [0.4, 1, 1], scale: [0.96, 1, 1] }}
+                          transition={{ duration: 0.55, ease: "easeOut" }}
+                          className="w-[18rem] aspect-[3/4] relative z-20"
+                        >
+                          <div className={cn("absolute inset-0 -z-10 blur-3xl rounded-full", specialTheme.glow)} />
+                          <div className={cn("absolute inset-0 rounded-[2rem] border backdrop-blur-sm", specialTheme.accentBorder, specialTheme.accentBg)} />
+                          <AttackSpeedLines
+                            key={`special-lines-${specialCardPending.id}`}
+                            active
+                            frameIndex={0}
+                            frameCount={1}
+                            effect={DEFAULT_SPECIAL_BACKGROUND_EFFECT}
+                            startDelayMs={40}
+                            className="z-10"
+                          />
+                          {specialCardPending.image ? (
+                            <img
+                              src={specialCardPending.image}
+                              alt={specialCardPending.name}
+                              className="absolute inset-0 z-20 h-full w-full object-contain p-5 drop-shadow-[0_0_24px_rgba(255,255,255,0.35)]"
+                            />
+                          ) : null}
+                        </motion.div>
+
+                        <div className="mt-8 flex flex-col items-center gap-2">
+                          <div className="h-px w-40 bg-gradient-to-r from-transparent via-white/50 to-transparent" />
+                          <span className={cn("text-xl font-black tracking-[0.2em] text-white/95 italic uppercase", specialTheme.accentText)}>
+                            {specialCardPending.name}
+                          </span>
+                          <div className={cn("rounded-full border px-4 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] shadow-[0_0_20px_rgba(255,255,255,0.08)]", specialTheme.accentBorder, specialTheme.accentBg, specialTheme.accentText)}>
+                            Select Target
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </motion.div>
+              ) : isAnimating && activeAction && !specialCardPending ? (
                 <motion.div
                   key="cinematic-content"
                   initial={{ opacity: 0, scale: 0.98 }}
